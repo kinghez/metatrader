@@ -113,3 +113,38 @@ def test_extended_v2_export_columns_supported_in_preprocess() -> None:
     assert float(x["Has_HTF_POI"].iloc[0]) == 1.0
     assert float(x["Has_CHoCH"].iloc[0]) == 1.0
     assert y is not None and len(y) == 40
+
+
+def test_export_mql5_parity_and_header_generation(tmp_path) -> None:
+    from Python.models.export_mql5 import generate_ml_filter_mqh, verify_model_parity
+    from Python.models.train_model import train_and_evaluate
+
+    df = generate_synthetic_smc_dataset(n_bars=240, seed=17)
+    setups = df[df["Setup_Direction"] != 0].reset_index(drop=True)
+    x_setups, _ = preprocess_features(setups)
+
+    bundles = []
+    for sym, mtype in [("EURUSD", "lightgbm"), ("DEFAULT", "xgboost")]:
+        clf, report = train_and_evaluate(df, model_type=mtype, train_ratio=0.70)
+        max_diff = verify_model_parity(clf, mtype, x_setups, tol=1e-4)
+        assert max_diff < 1e-4
+        bundles.append(
+            (
+                sym,
+                sym,
+                {
+                    "model": clf,
+                    "model_type": mtype,
+                    "features": report["features"],
+                    "threshold": report["best_summary"]["threshold"],
+                },
+            )
+        )
+
+    out_mqh = tmp_path / "MLFilter.mqh"
+    generate_ml_filter_mqh(bundles, out_mqh)
+    text = out_mqh.read_text(encoding="utf-8")
+    assert "#define IMSF_ML_FEATURE_COUNT 21" in text
+    assert "class CMLFilter" in text
+    assert "EvalMLModel_EURUSD" in text
+    assert "EvalMLModel_DEFAULT" in text

@@ -18,6 +18,7 @@
 #include <SMC/MarketData.mqh>
 #include <SMC/TimeframeManager.mqh>
 #include <SMC/SignalGenerator.mqh>
+#include <SMC/MLFilter.mqh>
 #include <SMC/RiskManager.mqh>
 #include <SMC/SpreadFilter.mqh>
 #include <SMC/NewsFilter.mqh>
@@ -34,11 +35,13 @@ input ENUM_TIMEFRAMES InpMacroTimeframe      = PERIOD_H4;       // Tier 1: Macro
 input ENUM_TIMEFRAMES InpSetupTimeframe      = PERIOD_H1;       // Tier 2: Setup Timeframe
 input ENUM_TIMEFRAMES InpTriggerTimeframe    = PERIOD_CURRENT;  // Tier 3: Trigger Timeframe
 input int             InpMinConfluenceScore  = 70;              // Minimum Setup Confluence Score (0-100)
-input bool            InpRequireHTFPOI       = false;           // Require Macro/Setup Zone or OB Context
+input bool            InpRequireHTFPOI       = true;            // Require Macro/Setup Zone or OB Context
 input bool            InpRequireSetupHarmony = true;            // Require Tier 2 Setup aligned with Macro bias
 input bool            InpRequireFVGMitigation= true;            // Require Active FVG or Trigger OB Mitigation
 input bool            InpRequireSweepOrCHoCH = false;           // Require Liquidity Sweep or CHoCH (no plain pullbacks)
 input bool            InpRequireCandleConfirm= true;            // Require Closed Trigger Bar Momentum Confirmation
+input bool            InpUseMLFilter         = false;           // Enable Native GBDT ML Trade Filter
+input double          InpMLMinProbability    = 0.0;             // ML Probability Threshold (<=0 uses calibrated default)
 input double          InpFvgProximityAtr     = 0.5;             // FVG / OB Proximity Tolerance (ATR)
 input double          InpMinStopAtrMult      = 1.2;             // Minimum Structural Stop Distance (ATR Multiple)
 input double          InpSlAtrBuffer         = 0.5;             // Stop Loss Structural ATR Buffer
@@ -69,6 +72,7 @@ input double          InpTrailingStopAtrMult = 1.5;             // Trailing Stop
 CTrade            g_trade;
 CTimeframeManager g_mtfManager;
 CSignalGenerator  g_signalGenerator;
+CMLFilter         g_mlFilter;
 CRiskManager      g_riskManager;
 CSpreadFilter     g_spreadFilter;
 CNewsFilter       g_newsFilter;
@@ -237,6 +241,13 @@ int OnInit()
    g_signalGenerator.SetRequireFVGOrSweep(true);
    g_signalGenerator.SetRequireSweepOrCHoCH(InpRequireSweepOrCHoCH);
    g_signalGenerator.SetRequireRejectionCandle(InpRequireCandleConfirm);
+
+   g_mlFilter.SetEnabled(InpUseMLFilter);
+   g_mlFilter.SetThresholdOverride(InpMLMinProbability);
+   if(InpUseMLFilter)
+      Print(StringFormat("[IMSF ML] Enabled | Model=%s | Threshold=%.4f",
+                         g_mlFilter.GetActiveModelName(_Symbol),
+                         g_mlFilter.GetEffectiveThreshold(_Symbol)));
 
    // Configure Multi-Timeframe Engine
    g_mtfManager.SetTimeframes(InpMacroTimeframe, InpSetupTimeframe, InpTriggerTimeframe);
@@ -431,6 +442,11 @@ void OnTick()
    if(setup.signalTime == g_lastTradedSignalTime || g_lastBarTime == g_lastTradedBarTime)
       return;
 
+   // 6b. Native GBDT ML Setup Quality Filter (optional gate)
+   double mlProb = 1.0, mlThresh = 0.0;
+   if(InpUseMLFilter && !g_mlFilter.EvaluateSetup(_Symbol, g_mtfManager, atr, setup, mlProb, mlThresh))
+      return;
+
    // 7. Dynamic Risk Sizing & Resilient Order Execution
    bool isBuy = (setup.direction == SIGNAL_BUY);
    double lots = g_riskManager.CalculateLotSize(_Symbol, setup.entryPrice, setup.stopLoss, InpRiskPercent, isBuy);
@@ -445,14 +461,15 @@ void OnTick()
       g_lastTradedBarTime    = g_lastBarTime;
       PersistLastTradedTimes();
 
-      Print(StringFormat("[IMSF EA EXECUTED] %s #%I64u | Lots=%.2f | Entry=%.5f | SL=%.5f | TP=%.5f | %s",
+      Print(StringFormat("[IMSF EA EXECUTED] %s #%I64u | Lots=%.2f | Entry=%.5f | SL=%.5f | TP=%.5f | %s%s",
                          (isBuy ? "BUY" : "SELL"),
                          g_trade.ResultOrder(),
                          lots,
                          setup.entryPrice,
                          setup.stopLoss,
                          setup.takeProfit,
-                         setup.reason));
+                         setup.reason,
+                         (InpUseMLFilter ? StringFormat(" | ML=%.3f/%.3f", mlProb, mlThresh) : "")));
    }
 }
 
