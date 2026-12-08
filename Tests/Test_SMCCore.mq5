@@ -121,6 +121,39 @@ void OnStart()
    }
    liqData.ClearAll();
 
+   // Test 6: ATR-Scaled EQH Clustering on High-Scale (XAUUSD-like) Swings + FillATRSeries
+   CMarketData goldData;
+   CLiquidityEngine goldLiq(_Symbol, _Period, 3.0);
+   CSwingPoint* g1 = new CSwingPoint(now - 180, 2650.00, 3, SWING_HIGH, 4.00); g1.SetConfirmed(true); goldData.AddSwing(g1);
+   CSwingPoint* g2 = new CSwingPoint(now - 60,  2650.60, 1, SWING_HIGH, 4.00); g2.SetConfirmed(true); goldData.AddSwing(g2);
+   bool goldPools = goldLiq.DetectEqualLevels(goldData, 200, 10);
+
+   MqlRates dummyRates[20];
+   for(int k = 0; k < 20; k++)
+   {
+      dummyRates[k].time  = now - (k * 900);
+      dummyRates[k].open  = 2650.0;
+      dummyRates[k].high  = 2652.0;
+      dummyRates[k].low   = 2648.0;
+      dummyRates[k].close = 2651.0;
+   }
+   double atrOut[];
+   CUtilities::FillATRSeries(INVALID_HANDLE, dummyRates, 20, 14, atrOut);
+
+   if(goldPools && goldData.TotalLiquidityPools() == 1 &&
+      ArraySize(atrOut) == 20 && MathAbs(atrOut[0] - 4.0) < 0.01)
+   {
+      Print("[PASS] Test 6: ATR-scaled Gold EQH clustering & FillATRSeries fallback validated.");
+      testsPassed++;
+   }
+   else
+   {
+      Print(StringFormat("[FAIL] Test 6: Gold pools=%d, atrOut[0]=%.4f", goldData.TotalLiquidityPools(),
+                         (ArraySize(atrOut) > 0 ? atrOut[0] : 0.0)));
+      testsFailed++;
+   }
+   goldData.ClearAll();
+
    // Cleanup
    marketData.ClearAll();
 

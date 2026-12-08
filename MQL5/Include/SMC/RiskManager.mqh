@@ -115,7 +115,8 @@ public:
    double CalculateLotSize(const string symbol,
                           const double entryPrice,
                           const double stopLossPrice,
-                          const double riskPercent = 1.0)
+                          const double riskPercent = 1.0,
+                          const bool isBuy = true)
    {
       double stopLossDistance = MathAbs(entryPrice - stopLossPrice);
       if(stopLossDistance <= 0.0)
@@ -164,7 +165,8 @@ public:
 
       // Free margin check
       double marginRequired = 0.0;
-      if(OrderCalcMargin(ORDER_TYPE_BUY, symbol, normalizedLots, entryPrice, marginRequired))
+      ENUM_ORDER_TYPE orderType = isBuy ? ORDER_TYPE_BUY : ORDER_TYPE_SELL;
+      if(OrderCalcMargin(orderType, symbol, normalizedLots, entryPrice, marginRequired))
       {
          double freeMargin = AccountInfoDouble(ACCOUNT_MARGIN_FREE);
          if(marginRequired > (freeMargin * 0.85))
@@ -176,7 +178,8 @@ public:
          }
       }
 
-      return NormalizeDouble(normalizedLots, 2);
+      int volDigits = CUtilities::VolumeDigits(stepLot);
+      return NormalizeDouble(normalizedLots, volDigits);
    }
 
    //+------------------------------------------------------------------+
@@ -271,6 +274,9 @@ public:
       int digits = (int)SymbolInfoInteger(symbol, SYMBOL_DIGITS);
       double point = SymbolInfoDouble(symbol, SYMBOL_POINT);
       double pipSize = CUtilities::GetPipSize(symbol);
+      long stopsLvl = SymbolInfoInteger(symbol, SYMBOL_TRADE_STOPS_LEVEL);
+      double minStopDist = MathMax((double)stopsLvl * point, point * 5.0);
+      double beOffset = MathMax(pipSize * 1.0, atr * 0.05);
 
       for(int i = PositionsTotal() - 1; i >= 0; i--)
       {
@@ -289,14 +295,15 @@ public:
             if(posType == POSITION_TYPE_BUY)
             {
                double profitDistance = currentPrice - openPrice;
-               double breakEvenSL = NormalizeDouble(openPrice + (pipSize * 1.0), digits);
+               double breakEvenSL = NormalizeDouble(openPrice + beOffset, digits);
                double beThreshold = MathMax(breakEvenAtrMultiplier * atr, (currentSL < openPrice) ? initialRisk : 0.0);
 
                // Break-Even Condition: Profit covers >= max(ATR mult, 1.0R initial stop distance)
-               if(enableBreakEven && currentSL < breakEvenSL && profitDistance >= beThreshold)
+               if(enableBreakEven && currentSL < breakEvenSL && profitDistance >= beThreshold &&
+                  breakEvenSL <= (currentPrice - minStopDist))
                {
-                  trade.PositionModify(ticket, breakEvenSL, currentTP);
-                  Print(StringFormat("[RISK MANAGER] Ticket #%I64u moved to Break-Even (SL: %.5f)", ticket, breakEvenSL));
+                  if(trade.PositionModify(ticket, breakEvenSL, currentTP))
+                     Print(StringFormat("[RISK MANAGER] Ticket #%I64u moved to Break-Even (SL: %.5f)", ticket, breakEvenSL));
                   continue;
                }
 
@@ -306,10 +313,10 @@ public:
                if(enableTrailing && profitDistance >= trailArm)
                {
                   double newSL = NormalizeDouble(currentPrice - (trailAtrMultiplier * atr), digits);
-                  if(newSL > currentSL + (point * 10))
+                  if(newSL > currentSL + (point * 10) && newSL <= (currentPrice - minStopDist))
                   {
-                     trade.PositionModify(ticket, newSL, currentTP);
-                     Print(StringFormat("[RISK MANAGER] Ticket #%I64u Trailing Stop updated to %.5f", ticket, newSL));
+                     if(trade.PositionModify(ticket, newSL, currentTP))
+                        Print(StringFormat("[RISK MANAGER] Ticket #%I64u Trailing Stop updated to %.5f", ticket, newSL));
                   }
                }
             }
@@ -317,14 +324,15 @@ public:
             else if(posType == POSITION_TYPE_SELL)
             {
                double profitDistance = openPrice - currentPrice;
-               double breakEvenSL = NormalizeDouble(openPrice - (pipSize * 1.0), digits);
+               double breakEvenSL = NormalizeDouble(openPrice - beOffset, digits);
                double beThreshold = MathMax(breakEvenAtrMultiplier * atr, (currentSL > openPrice) ? initialRisk : 0.0);
 
                // Break-Even Condition
-               if(enableBreakEven && (currentSL == 0.0 || currentSL > breakEvenSL) && profitDistance >= beThreshold)
+               if(enableBreakEven && (currentSL == 0.0 || currentSL > breakEvenSL) && profitDistance >= beThreshold &&
+                  breakEvenSL >= (currentPrice + minStopDist))
                {
-                  trade.PositionModify(ticket, breakEvenSL, currentTP);
-                  Print(StringFormat("[RISK MANAGER] Ticket #%I64u moved to Break-Even (SL: %.5f)", ticket, breakEvenSL));
+                  if(trade.PositionModify(ticket, breakEvenSL, currentTP))
+                     Print(StringFormat("[RISK MANAGER] Ticket #%I64u moved to Break-Even (SL: %.5f)", ticket, breakEvenSL));
                   continue;
                }
 
@@ -334,10 +342,10 @@ public:
                if(enableTrailing && profitDistance >= trailArm)
                {
                   double newSL = NormalizeDouble(currentPrice + (trailAtrMultiplier * atr), digits);
-                  if(currentSL == 0.0 || newSL < currentSL - (point * 10))
+                  if((currentSL == 0.0 || newSL < currentSL - (point * 10)) && newSL >= (currentPrice + minStopDist))
                   {
-                     trade.PositionModify(ticket, newSL, currentTP);
-                     Print(StringFormat("[RISK MANAGER] Ticket #%I64u Trailing Stop updated to %.5f", ticket, newSL));
+                     if(trade.PositionModify(ticket, newSL, currentTP))
+                        Print(StringFormat("[RISK MANAGER] Ticket #%I64u Trailing Stop updated to %.5f", ticket, newSL));
                   }
                }
             }

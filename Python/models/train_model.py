@@ -12,6 +12,7 @@ import numpy as np
 import pandas as pd
 from scipy.stats import binomtest
 from sklearn.metrics import brier_score_loss, precision_score, roc_auc_score
+from sklearn.model_selection import TimeSeriesSplit
 
 from Python.backtest.vector_backtester import BacktestConfig, compare_baseline_vs_ml
 from Python.smc_schema import (
@@ -39,13 +40,15 @@ def _build_classifier(model_type: str, random_state: int = 42) -> Any:
         if LGBMClassifier is None:
             raise ImportError("lightgbm is not installed.")
         return LGBMClassifier(
-            n_estimators=200,
-            learning_rate=0.04,
-            max_depth=4,
-            num_leaves=15,
+            n_estimators=120,
+            learning_rate=0.03,
+            max_depth=3,
+            num_leaves=7,
             min_child_samples=25,
-            subsample=0.85,
-            colsample_bytree=0.85,
+            subsample=0.80,
+            colsample_bytree=0.80,
+            reg_alpha=1.0,
+            reg_lambda=2.0,
             random_state=random_state,
             verbose=-1,
         )
@@ -53,12 +56,14 @@ def _build_classifier(model_type: str, random_state: int = 42) -> Any:
         if XGBClassifier is None:
             raise ImportError("xgboost is not installed.")
         return XGBClassifier(
-            n_estimators=200,
-            learning_rate=0.04,
-            max_depth=4,
+            n_estimators=120,
+            learning_rate=0.03,
+            max_depth=3,
             min_child_weight=10,
-            subsample=0.85,
-            colsample_bytree=0.85,
+            subsample=0.80,
+            colsample_bytree=0.80,
+            reg_alpha=1.0,
+            reg_lambda=2.0,
             eval_metric="logloss",
             random_state=random_state,
             n_jobs=1,
@@ -67,15 +72,18 @@ def _build_classifier(model_type: str, random_state: int = 42) -> Any:
 
 
 def _select_best_threshold(y_true: np.ndarray, probs: np.ndarray) -> float:
-    """Choose probability threshold maximizing expected trade quality with adequate coverage."""
-    candidates = [0.40, 0.45, 0.50, 0.55, 0.60]
-    best_thresh = 0.50
+    """Choose probability threshold from out-of-fold training probabilities."""
+    base_wr = float(np.mean(y_true)) if len(y_true) > 0 else 0.35
+    dynamic = [round(float(np.clip(base_wr + d, 0.25, 0.65)), 2) for d in (0.02, 0.05, 0.08, 0.12)]
+    candidates = sorted(set(dynamic + [0.35, 0.40, 0.45, 0.50, 0.55]))
+
+    best_thresh = round(float(np.clip(base_wr + 0.03, 0.30, 0.50)), 2)
     best_score = -np.inf
 
     for th in candidates:
         mask = probs >= th
         count = int(np.sum(mask))
-        if count < max(20, int(0.15 * len(y_true))):
+        if count < max(15, int(0.15 * len(y_true))):
             continue
         wr = float(np.mean(y_true[mask]))
         # Proxy 2R expectancy weighted gently by sqrt(sample size)
@@ -85,6 +93,34 @@ def _select_best_threshold(y_true: np.ndarray, probs: np.ndarray) -> float:
             best_thresh = th
 
     return best_thresh
+
+
+def _compute_oof_probabilities(
+    model_type: str, x_train: pd.DataFrame, y_train: pd.Series, seed: int
+) -> Tuple[np.ndarray, np.ndarray]:
+    """Generate chronological out-of-fold probabilities on x_train to calibrate threshold without leakage."""
+    y_arr = y_train.to_numpy(dtype=int)
+    n_samples = len(x_train)
+    n_splits = 3 if n_samples >= 120 else 2
+    tscv = TimeSeriesSplit(n_splits=n_splits)
+
+    oof_probs = np.full(n_samples, np.nan, dtype=float)
+    for tr_idx, val_idx in tscv.split(x_train):
+        if len(np.unique(y_arr[tr_idx])) < 2:
+            continue
+        fold_clf = _build_classifier(model_type, random_state=seed)
+        fold_clf.fit(x_train.iloc[tr_idx], y_train.iloc[tr_idx])
+        oof_probs[val_idx] = fold_clf.predict_proba(x_train.iloc[val_idx])[:, 1]
+
+    valid_mask = ~np.isnan(oof_probs)
+    if np.sum(valid_mask) < 20:
+        # Fallback for tiny datasets: fit on first 75% and score last 25%
+        cut = max(10, int(n_samples * 0.75))
+        fold_clf = _build_classifier(model_type, random_state=seed)
+        fold_clf.fit(x_train.iloc[:cut], y_train.iloc[:cut])
+        return y_arr[cut:], fold_clf.predict_proba(x_train.iloc[cut:])[:, 1]
+
+    return y_arr[valid_mask], oof_probs[valid_mask]
 
 
 def train_and_evaluate(
@@ -122,12 +158,12 @@ def train_and_evaluate(
     trained_models: Dict[str, Any] = {}
 
     for mtype in candidate_types:
+        y_oof, oof_probs = _compute_oof_probabilities(mtype, x_train, y_train, seed=seed)
+        threshold = _select_best_threshold(y_oof, oof_probs)
+
         clf = _build_classifier(mtype, random_state=seed)
         clf.fit(x_train, y_train)
-
-        train_probs = clf.predict_proba(x_train)[:, 1]
         oos_probs = clf.predict_proba(x_test)[:, 1]
-        threshold = _select_best_threshold(y_train.to_numpy(dtype=int), train_probs)
 
         oos_auc = float(roc_auc_score(y_test, oos_probs))
         oos_brier = float(brier_score_loss(y_test, oos_probs))

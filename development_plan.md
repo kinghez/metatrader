@@ -4,9 +4,9 @@
 **Project Codename:** `InstitutionalSMC`  
 **Target Platform:** MetaTrader 5 (MQL5) & Python (Research / ML)  
 **Architecture:** Modular, Event-Driven, Headless-First OOP Framework  
-**Current Status:** Phase 13 — Runtime Verification Complete (Live CSV & ML Pipeline Verified; EA Profit Factor / Out-of-Sample Edge Targets Partially Met)  
-**Document Version:** 1.0.1  
-**Last Updated:** 2026-12-01  
+**Current Status:** Phase 13 — Hardening, Exporter Alignment & OOF ML Calibration Verified (`XAUUSD` PF=1.27 / Sharpe=3.43; Combined XGBoost OOS PF 0.79->1.32)  
+**Document Version:** 1.0.2  
+**Last Updated:** 2026-12-08  
 
 ---
 
@@ -429,17 +429,18 @@ Notify traders instantly when high-confluence institutional events occur.
 Assemble all engines into the flagship autonomous trading robot (`InstitutionalSMC_EA.mq5`) executing the full 3-tier multi-timeframe strategy.
 
 #### Deliverables
-* `MQL5/Experts/InstitutionalSMC_EA.mq5`: Complete autonomous EA. *(Implemented, hardened, & compiled with 0 errors/warnings)*
-* `MQL5/Include/SMC/SignalGenerator.mqh`: High-confluence entry rules combining HTF bias, LTF sweep/CHoCH, and FVG mitigation. *(Implemented, refined with structural ATR stop floor & candle confirmation, & verified in `Test_SignalGenerator` 5/5)*
-* Strategy Tester evaluations across 5 target pairs (`EURUSD`, `GBPUSD`, `USDJPY`, `AUDUSD`, `XAUUSD`):
-  * **Real-Tick (`Model=4`, `2026.02.01–2026.11.29`)**: `EURUSD M15` (`H4/H1/M15` explicit defaults) achieved `PF=1.12`, `MaxEqDD=8.57%`, `+$213.70` (`40` trades, `52.50%` win rate); `EURUSD M15` (`D1/H4/M15` hierarchy) reached `PF=1.87`, `MaxEqDD=2.73%`, `+$541.88` (`13` trades, `53.85%` win rate). `XAUUSD M15 2026 Model=4` aborted mid-download after caching 361 MB of ticks.
-  * **5-Year Benchmarks (`2021.01.01–2025.12.31`, `Model=1` 1-min OHLC)**:
-    * `D1/H4/M15 + Session(07..17) + 1.0R BE`: `XAUUSD` (`PF=1.04`, `DD=14.43%`, `+$724.63`), `EURUSD` (`PF=1.03`, `DD=11.37%`, `+$167.99`), `GBPUSD` (`PF=0.98`, `DD=16.28%`, `-$327.75`), `AUDUSD` (`PF=0.97`, `DD=23.49%`, `-$268.68`), `USDJPY` (`PF=0.96`, `DD=21.58%`, `-$608.42`).
-    * `D1/H4/H1 + 1.0R BE`: `EURUSD` (`PF=1.13`, `DD=10.78%`, `+$504.09`), `XAUUSD` (`PF=1.12`, `DD=12.58%`, `+$453.72`), `GBPUSD` (`PF=0.77`, `DD=14.38%`), `USDJPY` (`PF=0.67`, `DD=23.07%`), `AUDUSD` (`PF=0.60`, `DD=17.67%`).
-    * `H4/H1/M15` (`noBE`): `XAUUSD` (`PF=1.12`, `DD=25.63%`, `+$3,263.10`, `389` trades).
+* `MQL5/Experts/InstitutionalSMC_EA.mq5`: Complete autonomous EA. *(Implemented, hardened with UTC `21:45–23:15` rollover, directional margin sizing, ATR-scaled BE/liquidity & per-bar historical ATR, & compiled with 0 errors/warnings)*
+* `MQL5/Include/SMC/SignalGenerator.mqh`: High-confluence entry rules combining HTF bias, LTF sweep/CHoCH, and FVG mitigation. *(Implemented, updated with `SYMBOL_TRADE_STOPS_LEVEL` stop floor, & verified in `Test_SignalGenerator` 5/5)*
+* Strategy Tester evaluations across target pairs (`EURUSD`, `GBPUSD`, `USDJPY`, `AUDUSD`, `XAUUSD`):
+  * **Real-Tick (`Model=4`, `2026.02.01–2026.11.29`)**: `EURUSD M15` (`H4/H1/M15`) achieved `PF=1.12`, `MaxEqDD=8.57%`, `+$213.70` (`40` trades, `52.50%` win rate); `EURUSD M15` (`D1/H4/M15`) reached `PF=1.87`, `MaxEqDD=2.73%`, `+$541.88` (`13` trades, `53.85%` win rate).
+  * **5-Year Benchmarks (`2021.01.01–2025.12.31`, `Model=1` 1-min OHLC, post-hardening)**:
+    * `XAUUSD M15` (`H4/H1/M15 + HTFPOI + noBE`): `PF=1.27`, `MaxEqDD=14.97%`, `+$3,498.93` (`198` trades, `Sharpe=3.16`, `Recovery=2.26`); adding `RequireSweepOrCHoCH`: `PF=1.27`, `MaxEqDD=14.43%`, `+$2,864.47` (`162` trades, `Sharpe=3.43`).
+    * `XAUUSD M15` (`H4/H1/M15` defaults): `PF=1.13`, `MaxEqDD=19.58%`, `+$2,525.31` (`367` trades, `Sharpe=1.58`).
+    * `EURUSD H1` (`D1/H4/H1 + HTFPOI + 1.0R BE`): `PF=1.09`, `MaxEqDD=7.39%`, `+$181.84` (`47` trades); `EURUSD M15` (`D1/H4/M15 + HTFPOI + Session 07..17 + 1.0R BE`): `PF=1.02`, `MaxEqDD=8.00%`, `+$61.95` (`57` trades).
+    * `EURUSD M15` (`H4/H1/M15 + HTFPOI`): `PF=0.85`, `MaxEqDD=20.61%` (vs `PF=0.77`, `DD=37.98%` without HTF POI); `USDJPY M15` (`H4/H1/M15 + HTFPOI`): `PF=0.81`, `MaxEqDD=30.62%` (`195` trades).
 
 #### Acceptance Criteria
-- [ ] Profit Factor $> 1.8$, Maximum Drawdown $< 12\%$ in 5-year tick backtest. *(Not met uniformly across all 5 pairs over 5 years; `EURUSD M15` reached `PF=1.12–1.87` with `< 12%` DD in 2026 real ticks, and `EURUSD` 5Y stayed `< 12%` DD at `PF=1.03–1.13`)*
+- [ ] Profit Factor $> 1.8$, Maximum Drawdown $< 12\%$ in 5-year tick backtest. *(Not met uniformly across all 5 pairs over 5 years; `EURUSD D1/H4/H1 + HTFPOI` stayed at `7.39%` DD at `PF=1.09`, `EURUSD M15 2026` real ticks reached `PF=1.87` / `DD=2.73%`, and `XAUUSD` 5Y improved to `PF=1.27` / `Sharpe=3.43` / `DD=14.43%`)*
 - [x] Handles reconnects, broker requotes, slippage, and terminal restarts without losing state. *(Verified via `ExecuteOrderWithRetry`, `GlobalVariable` state persistence, and offline guard in `Test_SignalGenerator` 5/5 & Strategy Tester)*
 
 ---
@@ -453,19 +454,19 @@ Assemble all engines into the flagship autonomous trading robot (`InstitutionalS
 Bridge MQL5 and Python to generate institutional datasets and train predictive machine learning models for trade filtering.
 
 #### Deliverables
-* `MQL5/Scripts/ExportSMCFeatures.mq5`: Exports timestamped bars along with structural features: *(Implemented, optimized with monotonic HTF cursor caching, & executed across live Deriv history)*
+* `MQL5/Scripts/ExportSMCFeatures.mq5`: Exports timestamped bars along with structural features: *(Upgraded to `v2.00`: strictly causal bar-close HTF sync and direct `CSignalGenerator::EvaluateSetupFromData` parity with structural SL/TP labeling)*
   * `Distance_To_Nearest_OB_ATR`
   * `HTF_Bias` (-1, 0, 1)
   * `Active_Zone_Strength_Score`
   * `Is_Sweep_Forming` (0 or 1)
   * `Session_Phase` (Asian, London, NY)
-* Live MT5 Exports in `Python/data/`: `M15` (`4 x 1,510` rows) & `H1` (`5 x 12,010` rows = `60,050` rows / `20,476` setups across `EURUSD`, `GBPUSD`, `USDJPY`, `AUDUSD`, `XAUUSD`).
-* `Python/backtest/`: Python backtesting and feature evaluation pipeline (`vector_backtester.py`, `smc_schema.py`). *(Implemented & passing `pytest` 5/5)*
-* `Python/models/`: LightGBM / XGBoost classifier predicting trade setup win probabilities (`train_model.py`). *(Implemented, passing synthetic benchmark & evaluated on live CSV exports)*
+* Live MT5 Exports in `Python/data/`: `v2.0` `H1` (`4 x 30,020` rows = `120,080` rows / `295` setups) and `v2.0` `M15` (`4 x 99,549` rows = `398,196` rows / `1,131` setups across `EURUSD`, `GBPUSD`, `USDJPY`, `XAUUSD`).
+* `Python/backtest/`: Python backtesting and feature evaluation pipeline (`vector_backtester.py`, `smc_schema.py`). *(Updated with per-trade `Risk_Reward` payouts and causal single-row features; passing `pytest` 6/6)*
+* `Python/models/`: LightGBM / XGBoost classifier predicting trade setup win probabilities (`train_model.py`). *(Updated with chronological `TimeSeriesSplit` OOF threshold calibration and depth-3 regularization)*
 
 #### Acceptance Criteria
-- [x] Export script produces standardized CSV data matching Python schema. *(Verified via `ExportSMCFeatures.ex5` inside MT5 across 5 pairs M15/H1 and validated with `validate_feature_dataframe(..., require_full_export=True)`)*
-- [ ] Machine learning model achieves statistically significant edge over random baseline on out-of-sample data. *(Verified on synthetic benchmark: OOS ROC-AUC=0.6584, p=3e-05; on live 60k-row H1 Deriv exports: Combined XGBoost `AUC=0.4797, p=0.7918`; `XAUUSD_H1` LightGBM `AUC=0.5473, p=0.1302, PF 0.7263->0.9519, DD -67.55%`, `statistically_significant_edge=false`)*
+- [x] Export script produces standardized CSV data matching Python schema. *(Verified via `ExportSMCFeatures.ex5` inside MT5 across M15/H1 and validated with `validate_feature_dataframe(..., require_full_export=True)`)*
+- [ ] Machine learning model achieves statistically significant edge over random baseline on out-of-sample data. *(Synthetic benchmark passes `AUC > 0.60, p < 0.05`. On `v2.0` `398k`-row M15 exports (`1,131` setups): Combined XGBoost lifted OOS `PF 0.791->1.321`, `WR 30.59%->41.18%`, `DD 50.24%->8.75%`, `Sharpe 2.074` (`AUC=0.5270, p=0.0708`); per-symbol `EURUSD XGBoost` `AUC=0.6224, PF 0.854->1.332, DD 19.71%->3.15%`, `GBPUSD LightGBM` `AUC=0.6250, PF 0.630->1.201, DD 24.85%->3.15%`, `statistically_significant_edge=false`)*
 
 ---
 

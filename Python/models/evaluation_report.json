@@ -1,5 +1,5 @@
 {
-  "best_model": "lightgbm",
+  "best_model": "xgboost",
   "features": [
     "Distance_To_Nearest_OB_ATR",
     "HTF_Bias",
@@ -13,217 +13,225 @@
     "Lower_Wick_Ratio",
     "Session_Code",
     "Setup_Direction",
-    "HTF_Setup_Aligned"
+    "HTF_Setup_Aligned",
+    "Setup_Score",
+    "Risk_Reward",
+    "SL_ATR_Dist",
+    "Has_HTF_POI",
+    "Has_CHoCH",
+    "Hour_UTC",
+    "Range_ATR",
+    "Close_Pos"
   ],
-  "train_samples": 2993,
-  "oos_samples": 1284,
+  "train_samples": 791,
+  "oos_samples": 340,
   "models": {
     "lightgbm": {
       "model_type": "lightgbm",
-      "threshold": 0.45,
-      "oos_samples": 1284,
-      "oos_base_win_rate": 0.2928,
-      "oos_roc_auc": 0.5473,
-      "oos_brier_score": 0.2133,
-      "oos_filtered_precision": 0.3448,
-      "oos_filtered_trades": 116,
-      "oos_binomial_p_value": 0.130218,
+      "threshold": 0.35,
+      "oos_samples": 340,
+      "oos_base_win_rate": 0.3059,
+      "oos_roc_auc": 0.5222,
+      "oos_brier_score": 0.2141,
+      "oos_filtered_precision": 0.3434,
+      "oos_filtered_trades": 99,
+      "oos_binomial_p_value": 0.239232,
       "statistically_significant_edge": false,
       "backtest_comparison": {
         "baseline": {
-          "total_trades": 1284,
-          "wins": 376,
-          "losses": 908,
-          "win_rate": 0.2928,
-          "profit_factor": 0.7263,
-          "expectancy_r": -0.1815,
-          "net_return_pct": -91.38,
-          "final_equity": 861.53,
-          "max_drawdown_pct": 93.81,
-          "sharpe_ratio": -2.11,
+          "total_trades": 340,
+          "wins": 104,
+          "losses": 236,
+          "win_rate": 0.3059,
+          "profit_factor": 0.791,
+          "expectancy_r": -0.1348,
+          "net_return_pct": -38.84,
+          "final_equity": 6116.03,
+          "max_drawdown_pct": 50.24,
+          "sharpe_ratio": -1.531,
           "session_breakdown": {
             "NY": {
-              "trades": 427,
-              "win_rate": 0.3208
+              "trades": 134,
+              "win_rate": 0.2761
             },
             "Asian": {
-              "trades": 577,
-              "win_rate": 0.286
+              "trades": 144,
+              "win_rate": 0.3333
             },
             "London": {
-              "trades": 280,
-              "win_rate": 0.2643
+              "trades": 62,
+              "win_rate": 0.3065
             }
           }
         },
         "ml_filtered": {
-          "total_trades": 116,
-          "wins": 40,
-          "losses": 76,
-          "win_rate": 0.3448,
-          "profit_factor": 0.9519,
-          "expectancy_r": -0.0255,
-          "net_return_pct": -4.05,
-          "final_equity": 9595.11,
-          "max_drawdown_pct": 26.26,
-          "sharpe_ratio": -0.283,
+          "total_trades": 99,
+          "wins": 34,
+          "losses": 65,
+          "win_rate": 0.3434,
+          "profit_factor": 0.9467,
+          "expectancy_r": -0.0241,
+          "net_return_pct": -3.34,
+          "final_equity": 9665.6,
+          "max_drawdown_pct": 22.7,
+          "sharpe_ratio": -0.266,
           "session_breakdown": {
             "NY": {
-              "trades": 57,
-              "win_rate": 0.4035
+              "trades": 28,
+              "win_rate": 0.2857
             },
             "Asian": {
-              "trades": 38,
-              "win_rate": 0.2895
+              "trades": 57,
+              "win_rate": 0.3509
             },
             "London": {
-              "trades": 21,
-              "win_rate": 0.2857
+              "trades": 14,
+              "win_rate": 0.4286
             }
           }
         },
-        "profit_factor_delta": 0.2256,
-        "win_rate_delta": 0.052,
-        "drawdown_reduction_pct": 67.55
+        "profit_factor_delta": 0.1557,
+        "win_rate_delta": 0.0375,
+        "drawdown_reduction_pct": 27.54
       }
     },
     "xgboost": {
       "model_type": "xgboost",
-      "threshold": 0.4,
-      "oos_samples": 1284,
-      "oos_base_win_rate": 0.2928,
-      "oos_roc_auc": 0.5395,
-      "oos_brier_score": 0.2157,
-      "oos_filtered_precision": 0.3376,
-      "oos_filtered_trades": 237,
-      "oos_binomial_p_value": 0.07609,
+      "threshold": 0.39,
+      "oos_samples": 340,
+      "oos_base_win_rate": 0.3059,
+      "oos_roc_auc": 0.527,
+      "oos_brier_score": 0.2142,
+      "oos_filtered_precision": 0.4118,
+      "oos_filtered_trades": 51,
+      "oos_binomial_p_value": 0.070783,
       "statistically_significant_edge": false,
       "backtest_comparison": {
         "baseline": {
-          "total_trades": 1284,
-          "wins": 376,
-          "losses": 908,
-          "win_rate": 0.2928,
-          "profit_factor": 0.7263,
-          "expectancy_r": -0.1815,
-          "net_return_pct": -91.38,
-          "final_equity": 861.53,
-          "max_drawdown_pct": 93.81,
-          "sharpe_ratio": -2.11,
+          "total_trades": 340,
+          "wins": 104,
+          "losses": 236,
+          "win_rate": 0.3059,
+          "profit_factor": 0.791,
+          "expectancy_r": -0.1348,
+          "net_return_pct": -38.84,
+          "final_equity": 6116.03,
+          "max_drawdown_pct": 50.24,
+          "sharpe_ratio": -1.531,
           "session_breakdown": {
             "NY": {
-              "trades": 427,
-              "win_rate": 0.3208
+              "trades": 134,
+              "win_rate": 0.2761
             },
             "Asian": {
-              "trades": 577,
-              "win_rate": 0.286
+              "trades": 144,
+              "win_rate": 0.3333
             },
             "London": {
-              "trades": 280,
-              "win_rate": 0.2643
+              "trades": 62,
+              "win_rate": 0.3065
             }
           }
         },
         "ml_filtered": {
-          "total_trades": 237,
-          "wins": 80,
-          "losses": 157,
-          "win_rate": 0.3376,
-          "profit_factor": 0.9209,
-          "expectancy_r": -0.0473,
-          "net_return_pct": -12.71,
-          "final_equity": 8728.9,
-          "max_drawdown_pct": 37.14,
-          "sharpe_ratio": -0.529,
+          "total_trades": 51,
+          "wins": 21,
+          "losses": 30,
+          "win_rate": 0.4118,
+          "profit_factor": 1.321,
+          "expectancy_r": 0.1992,
+          "net_return_pct": 10.05,
+          "final_equity": 11004.66,
+          "max_drawdown_pct": 8.75,
+          "sharpe_ratio": 2.074,
           "session_breakdown": {
-            "London": {
-              "trades": 50,
-              "win_rate": 0.22
-            },
             "NY": {
-              "trades": 109,
-              "win_rate": 0.3761
+              "trades": 11,
+              "win_rate": 0.3636
             },
             "Asian": {
-              "trades": 78,
-              "win_rate": 0.359
+              "trades": 31,
+              "win_rate": 0.4194
+            },
+            "London": {
+              "trades": 9,
+              "win_rate": 0.4444
             }
           }
         },
-        "profit_factor_delta": 0.1946,
-        "win_rate_delta": 0.0448,
-        "drawdown_reduction_pct": 56.67
+        "profit_factor_delta": 0.53,
+        "win_rate_delta": 0.1059,
+        "drawdown_reduction_pct": 41.49
       }
     }
   },
   "best_summary": {
-    "model_type": "lightgbm",
-    "threshold": 0.45,
-    "oos_samples": 1284,
-    "oos_base_win_rate": 0.2928,
-    "oos_roc_auc": 0.5473,
-    "oos_brier_score": 0.2133,
-    "oos_filtered_precision": 0.3448,
-    "oos_filtered_trades": 116,
-    "oos_binomial_p_value": 0.130218,
+    "model_type": "xgboost",
+    "threshold": 0.39,
+    "oos_samples": 340,
+    "oos_base_win_rate": 0.3059,
+    "oos_roc_auc": 0.527,
+    "oos_brier_score": 0.2142,
+    "oos_filtered_precision": 0.4118,
+    "oos_filtered_trades": 51,
+    "oos_binomial_p_value": 0.070783,
     "statistically_significant_edge": false,
     "backtest_comparison": {
       "baseline": {
-        "total_trades": 1284,
-        "wins": 376,
-        "losses": 908,
-        "win_rate": 0.2928,
-        "profit_factor": 0.7263,
-        "expectancy_r": -0.1815,
-        "net_return_pct": -91.38,
-        "final_equity": 861.53,
-        "max_drawdown_pct": 93.81,
-        "sharpe_ratio": -2.11,
+        "total_trades": 340,
+        "wins": 104,
+        "losses": 236,
+        "win_rate": 0.3059,
+        "profit_factor": 0.791,
+        "expectancy_r": -0.1348,
+        "net_return_pct": -38.84,
+        "final_equity": 6116.03,
+        "max_drawdown_pct": 50.24,
+        "sharpe_ratio": -1.531,
         "session_breakdown": {
           "NY": {
-            "trades": 427,
-            "win_rate": 0.3208
+            "trades": 134,
+            "win_rate": 0.2761
           },
           "Asian": {
-            "trades": 577,
-            "win_rate": 0.286
+            "trades": 144,
+            "win_rate": 0.3333
           },
           "London": {
-            "trades": 280,
-            "win_rate": 0.2643
+            "trades": 62,
+            "win_rate": 0.3065
           }
         }
       },
       "ml_filtered": {
-        "total_trades": 116,
-        "wins": 40,
-        "losses": 76,
-        "win_rate": 0.3448,
-        "profit_factor": 0.9519,
-        "expectancy_r": -0.0255,
-        "net_return_pct": -4.05,
-        "final_equity": 9595.11,
-        "max_drawdown_pct": 26.26,
-        "sharpe_ratio": -0.283,
+        "total_trades": 51,
+        "wins": 21,
+        "losses": 30,
+        "win_rate": 0.4118,
+        "profit_factor": 1.321,
+        "expectancy_r": 0.1992,
+        "net_return_pct": 10.05,
+        "final_equity": 11004.66,
+        "max_drawdown_pct": 8.75,
+        "sharpe_ratio": 2.074,
         "session_breakdown": {
           "NY": {
-            "trades": 57,
-            "win_rate": 0.4035
+            "trades": 11,
+            "win_rate": 0.3636
           },
           "Asian": {
-            "trades": 38,
-            "win_rate": 0.2895
+            "trades": 31,
+            "win_rate": 0.4194
           },
           "London": {
-            "trades": 21,
-            "win_rate": 0.2857
+            "trades": 9,
+            "win_rate": 0.4444
           }
         }
       },
-      "profit_factor_delta": 0.2256,
-      "win_rate_delta": 0.052,
-      "drawdown_reduction_pct": 67.55
+      "profit_factor_delta": 0.53,
+      "win_rate_delta": 0.1059,
+      "drawdown_reduction_pct": 41.49
     }
   }
 }

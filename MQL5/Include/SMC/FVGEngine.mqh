@@ -84,14 +84,17 @@ public:
 
       if(m_atrHandle == INVALID_HANDLE)
          m_atrHandle = iATR(m_symbol, m_timeframe, InpATRPeriod);
-      double atr = CUtilities::ReadATRFromHandle(m_atrHandle, rates, copied, InpATRPeriod);
-
-      double minGapSize = atr * m_minGapAtrRatio;
+      double atrSeries[];
+      CUtilities::FillATRSeries(m_atrHandle, rates, copied, InpATRPeriod, atrSeries);
 
       // Scan starting from older closed bars down to bar 1
       for(int i = copied - 3; i >= 1; i--)
       {
          // 3-candle window: Bar i (current), Bar i+1 (impulse candle), Bar i+2 (prior candle)
+         double barAtr = (atrSeries[i + 1] > 0.0) ? atrSeries[i + 1] : atrSeries[i];
+         double minGapSize = barAtr * m_minGapAtrRatio;
+         if(minGapSize <= 0.0)
+            continue;
 
          // 1. Bullish FVG: Bar i Low > Bar i+2 High
          if(rates[i].low > rates[i + 2].high)

@@ -82,15 +82,21 @@ public:
 
       if(m_atrHandle == INVALID_HANDLE)
          m_atrHandle = iATR(m_symbol, m_timeframe, InpATRPeriod);
-      double atr = CUtilities::ReadATRFromHandle(m_atrHandle, rates, copied, InpATRPeriod);
+      double atrSeries[];
+      CUtilities::FillATRSeries(m_atrHandle, rates, copied, InpATRPeriod, atrSeries);
 
-      for(int i = copied - 4; i >= 2; i--)
+      // Scan strictly closed 3-candle patterns (i >= 3 ensures rates[i-2] is at most bar 1)
+      for(int i = copied - 4; i >= 3; i--)
       {
+         double barAtr = atrSeries[i - 1];
+         if(barAtr <= 0.0)
+            continue;
+
          // 1. Bullish Order Block:
          // Impulsive expansion candle at bar i-1 forming FVG at bar i-2
          bool hasBullishFVG = (rates[i - 2].low > rates[i].high);
-         bool isBullishImpulse = (rates[i - 1].close > rates[i - 1].open && 
-                                 (rates[i - 1].close - rates[i - 1].open) >= (m_atrFilterMultiplier * atr));
+         bool isBullishImpulse = (rates[i - 1].close > rates[i - 1].open &&
+                                 (rates[i - 1].close - rates[i - 1].open) >= (m_atrFilterMultiplier * barAtr));
 
          if(hasBullishFVG && isBullishImpulse)
          {
@@ -110,8 +116,8 @@ public:
             ob.fvgGapSize = rates[i - 2].low - rates[i].high;
             ob.isMitigated = false;
 
-            // Mitigation check: did subsequent candle close below the OB low?
-            for(int b = obIndex - 1; b >= 0; b--)
+            // Mitigation check on closed bars: did a subsequent candle close below OB low?
+            for(int b = obIndex - 1; b >= 1; b--)
             {
                if(rates[b].close < ob.lowPrice)
                {
@@ -128,8 +134,8 @@ public:
          // 2. Bearish Order Block:
          // Impulsive downward candle at bar i-1 forming FVG at bar i-2
          bool hasBearishFVG = (rates[i - 2].high < rates[i].low);
-         bool isBearishImpulse = (rates[i - 1].open > rates[i - 1].close && 
-                                 (rates[i - 1].open - rates[i - 1].close) >= (m_atrFilterMultiplier * atr));
+         bool isBearishImpulse = (rates[i - 1].open > rates[i - 1].close &&
+                                 (rates[i - 1].open - rates[i - 1].close) >= (m_atrFilterMultiplier * barAtr));
 
          if(hasBearishFVG && isBearishImpulse)
          {
@@ -148,7 +154,7 @@ public:
             ob.fvgGapSize = rates[i].low - rates[i - 2].high;
             ob.isMitigated = false;
 
-            for(int b = obIndex - 1; b >= 0; b--)
+            for(int b = obIndex - 1; b >= 1; b--)
             {
                if(rates[b].close > ob.highPrice)
                {

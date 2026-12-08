@@ -290,7 +290,10 @@ public:
       double sl = isBuy ? (protectiveLevel - slBuffer) : (protectiveLevel + slBuffer);
 
       double riskDist = isBuy ? (entryPrice - sl) : (sl - entryPrice);
-      double minStopDist = MathMax(triggerAtr * m_minStopAtrMult, CUtilities::GetPipSize(symbol) * 10.0);
+      double point = SymbolInfoDouble(symbol, SYMBOL_POINT);
+      long   stopsLvl = SymbolInfoInteger(symbol, SYMBOL_TRADE_STOPS_LEVEL);
+      double minBrokerDist = MathMax((double)stopsLvl * point, point * 5.0);
+      double minStopDist = MathMax(triggerAtr * m_minStopAtrMult, minBrokerDist);
       if(riskDist < minStopDist || riskDist > (triggerAtr * m_maxStopAtrMult))
          return false;
 

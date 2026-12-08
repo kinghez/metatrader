@@ -5,68 +5,66 @@
 //+------------------------------------------------------------------+
 #property copyright   "Copyright 2026, InstitutionalSMC"
 #property link        "https://github.com/institutional-smc"
-#property version     "1.00"
-#property description "Phase 13: Point-in-Time Institutional SMC Feature Exporter for Python & ML"
+#property version     "2.00"
+#property description "Phase 13: Point-in-Time 3-Tier SMC Feature Exporter Aligned with SignalGenerator"
 #property script_show_inputs
 #property strict
 
 #include <SMC/Types.mqh>
 #include <SMC/Settings.mqh>
 #include <SMC/Utilities.mqh>
+#include <SMC/MarketData.mqh>
+#include <SMC/MarketStructure.mqh>
+#include <SMC/ZoneEngine.mqh>
+#include <SMC/LiquidityEngine.mqh>
+#include <SMC/SignalGenerator.mqh>
 
 //--- Exporter Configuration Inputs
 input group "=== Phase 13: ML Feature Export Configuration ==="
-input ENUM_TIMEFRAMES InpExportTimeframe   = PERIOD_CURRENT; // Trigger Timeframe to Export
-input ENUM_TIMEFRAMES InpMacroTimeframe    = PERIOD_H4;      // HTF Macro Reference Timeframe
-input int             InpBarsToExport      = 1500;           // Number of Closed Bars to Export
-input int             InpWarmupBars        = 250;            // Warmup History Bars Prior to Start
-input int             InpForwardLookahead  = 24;             // Forward Bars for 2R Outcome Labeling
-input double          InpLabelRiskReward   = 2.0;            // Target R:R Multiple for Trade Label
-input bool            InpUseCommonFolder   = false;          // Save in Terminal Common\Files Folder
-input string          InpFilePrefix        = "smc_features"; // Output CSV Filename Prefix
+input ENUM_TIMEFRAMES InpExportTimeframe      = PERIOD_CURRENT; // Tier 3: Trigger Timeframe to Export
+input ENUM_TIMEFRAMES InpSetupTimeframe       = PERIOD_H1;      // Tier 2: Setup Reference Timeframe
+input ENUM_TIMEFRAMES InpMacroTimeframe       = PERIOD_H4;      // Tier 1: Macro Reference Timeframe
+input int             InpBarsToExport         = 1500;           // Number of Closed Bars to Export
+input int             InpWarmupBars           = 250;            // Warmup History Bars Prior to Start
+input int             InpForwardLookahead     = 72;             // Forward Bars for Exact SL/TP Outcome Labeling
+input bool            InpUseCommonFolder      = false;          // Save in Terminal Common\Files Folder
+input string          InpFilePrefix           = "smc_features"; // Output CSV Filename Prefix
 
-// Lightweight causal structure/zone record for point-in-time historical scan
-struct SCausalSwing
+input group "=== SignalGenerator Parity Parameters ==="
+input int             InpExpMinConfluence     = 70;             // Minimum Setup Confluence Score (0-100)
+input double          InpExpMinRiskReward     = 2.0;            // Minimum Risk:Reward Ratio
+input bool            InpExpRequireHTFPOI     = false;          // Require Macro/Setup Zone or OB Context
+input bool            InpExpRequireSetupHarm  = true;           // Require Tier 2 Setup aligned with Macro bias
+input bool            InpExpRequireFVGMit     = true;           // Require Active FVG or Trigger OB Mitigation
+input bool            InpExpRequireSweepCHoCH = false;          // Require Liquidity Sweep or CHoCH
+input bool            InpExpRequireCandleConf = true;           // Require Closed Trigger Bar Momentum Confirmation
+input double          InpExpFvgProximityAtr   = 0.5;            // FVG / OB Proximity Tolerance (ATR)
+input double          InpExpMinStopAtrMult    = 1.2;            // Minimum Structural Stop Distance (ATR Multiple)
+input double          InpExpSlAtrBuffer       = 0.5;            // Stop Loss Structural ATR Buffer
+
+// Causal helper record tracking zone creation bar & formation ATR alongside SZone
+struct SCausalZoneTrack
+{
+   SZone  zone;
+   int    originBar;
+   double formAtr;
+   double maxDisp;
+};
+
+struct SCausalSwingRef
 {
    datetime        time;
    double          price;
-   int             barPos; // chronological index (0 = oldest)
+   int             barPos;
    ENUM_SWING_TYPE type;
-};
-
-struct SCausalOB
-{
-   bool     isBullish;
-   double   highPrice;
-   double   lowPrice;
-   double   midPrice;
-   bool     mitigated;
-};
-
-struct SCausalZone
-{
-   ENUM_ZONE_TYPE type;
-   double         topPrice;
-   double         bottomPrice;
-   int            strengthScore;
-   bool           mitigated;
-};
-
-struct SCausalFVG
-{
-   bool   isBullish;
-   double topPrice;
-   double bottomPrice;
-   double midPrice;
-   bool   mitigated;
+   double          atr;
 };
 
 //+------------------------------------------------------------------+
-//| Helper: Maps UTC hour to Phase 13 Session_Phase label            |
+//| Helper: Maps broker server barTime to UTC Session_Phase label    |
 //+------------------------------------------------------------------+
 string GetSessionPhaseUTC(const datetime barTime)
 {
-   // Convert server barTime to approximate GMT using broker server-GMT offset
    long gmtOffset = TimeCurrent() - TimeGMT();
    datetime utcTime = (datetime)(barTime - gmtOffset);
 
@@ -82,132 +80,859 @@ string GetSessionPhaseUTC(const datetime barTime)
 }
 
 //+------------------------------------------------------------------+
-//| Helper: Computes causal HTF bias from confirmed swings <= time   |
+//| Class CCausalTierState                                           |
+//| Maintains strictly point-in-time CMarketData state for one MTF   |
+//| tier using closed historical bars <= current evaluation time.    |
 //+------------------------------------------------------------------+
-int ComputeCausalHTFBias(const MqlRates &htfChron[],
-                         const double &htfAtrChron[],
-                         const int htfCount,
-                         const datetime currentTime,
-                         const int leftBars,
-                         const int rightBars,
-                         const int minBarsBetween,
-                         const double atrMult,
-                         const double epsilon)
+class CCausalTierState
 {
-   // Only use HTF bars whose right-confirmation bars have closed at or before currentTime
-   int maxValidIdx = -1;
-   for(int k = htfCount - 1; k >= 0; k--)
+public:
+   string           symbol;
+   ENUM_TIMEFRAMES  tf;
+   int              periodSec;
+   MqlRates         chronRates[];
+   double           chronAtr[];
+   int              totalBars;
+   int              cursor;
+
+   CMarketData      data;
+   CMarketStructure structure;
+
+   SCausalSwingRef  swings[];
+   int              swingCount;
+
+   SCausalZoneTrack activeZones[];
+   int              zoneCount;
+
+   SOrderBlock      activeOBs[];
+   int              obCount;
+
+   SFairValueGap    activeFVGs[];
+   int              fvgCount;
+
+   SLiquidityPool   activePools[];
+   int              poolCount;
+
+   bool             hasRecentSweep;
+   SLiquiditySweep  latestSweep;
+   int              latestSweepBar;
+
+   bool             hasFreshCHoCH;
+   ENUM_TREND_BIAS  lastChochDir;
+
+   int              lastSweepHighSwingIdx;
+   int              lastSweepLowSwingIdx;
+
+   CCausalTierState() :
+      symbol(""),
+      tf(PERIOD_CURRENT),
+      periodSec(900),
+      totalBars(0),
+      cursor(-1),
+      swingCount(0),
+      zoneCount(0),
+      obCount(0),
+      fvgCount(0),
+      poolCount(0),
+      hasRecentSweep(false),
+      latestSweepBar(-100),
+      hasFreshCHoCH(false),
+      lastChochDir(BIAS_NEUTRAL),
+      lastSweepHighSwingIdx(-1),
+      lastSweepLowSwingIdx(-1)
    {
-      if(htfChron[k].time <= currentTime)
+   }
+
+   ~CCausalTierState()
+   {
+      data.ClearAll();
+   }
+
+   bool LoadHistory(const string sym, const ENUM_TIMEFRAMES timeframe, const int neededBars)
+   {
+      symbol    = sym;
+      tf        = timeframe;
+      periodSec = PeriodSeconds(tf);
+      if(periodSec <= 0) periodSec = 900;
+
+      structure.Init(symbol, tf);
+      data.ClearAll();
+      cursor = -1;
+      swingCount = 0;
+      zoneCount  = 0;
+      obCount    = 0;
+      fvgCount   = 0;
+      poolCount  = 0;
+      hasRecentSweep = false;
+      latestSweepBar = -100;
+      hasFreshCHoCH  = false;
+      lastChochDir   = BIAS_NEUTRAL;
+      lastSweepHighSwingIdx = -1;
+      lastSweepLowSwingIdx  = -1;
+
+      MqlRates series[];
+      ArraySetAsSeries(series, true);
+      int copied = CopyRates(symbol, tf, 1, neededBars, series);
+      if(copied < 40)
+         return false;
+
+      int atrHandle = iATR(symbol, tf, InpATRPeriod);
+      double atrSeries[];
+      CUtilities::FillATRSeries(atrHandle, series, copied, InpATRPeriod, atrSeries);
+      if(atrHandle != INVALID_HANDLE)
+         IndicatorRelease(atrHandle);
+
+      totalBars = copied;
+      ArrayResize(chronRates, totalBars);
+      ArrayResize(chronAtr, totalBars);
+      for(int k = 0; k < totalBars; k++)
       {
-         maxValidIdx = k;
-         break;
+         int src = totalBars - 1 - k;
+         chronRates[k] = series[src];
+         chronAtr[k]   = (atrSeries[src] > 0.0) ? atrSeries[src] : MathMax(0.00001, series[src].high - series[src].low);
+      }
+
+      return true;
+   }
+
+   // Advances causal state through every bar whose close time <= evalCloseTime
+   bool AdvanceToCloseTime(const datetime evalCloseTime)
+   {
+      bool advanced = false;
+      hasFreshCHoCH = false;
+
+      while((cursor + 1) < totalBars &&
+            (datetime)(chronRates[cursor + 1].time + periodSec) <= evalCloseTime)
+      {
+         cursor++;
+         StepBar(cursor);
+         advanced = true;
+      }
+
+      return advanced;
+   }
+
+   SLiquiditySweep GetSweepForEval() const
+   {
+      SLiquiditySweep s = latestSweep;
+      if(hasRecentSweep && latestSweepBar >= 0)
+         s.barIndex = (cursor - latestSweepBar) + 1;
+      return s;
+   }
+
+   bool HasActiveSweep() const
+   {
+      return (hasRecentSweep && latestSweepBar >= 0 && (cursor - latestSweepBar) <= 10);
+   }
+
+private:
+   void RebuildZones(const int currentBar)
+   {
+      data.ClearZones();
+      zoneCount = 0;
+      ArrayResize(activeZones, 0);
+
+      if(swingCount < 2)
+         return;
+
+      int minBar = MathMax(0, currentBar - 400);
+      SCausalZoneTrack raw[];
+      int rawCnt = 0;
+
+      for(int i = 0; i < swingCount; i++)
+      {
+         if(swings[i].barPos < minBar)
+            continue;
+
+         double zAtr = (swings[i].atr > 0.0) ? swings[i].atr : chronAtr[swings[i].barPos];
+         double zWidth = zAtr * 0.5;
+
+         SCausalZoneTrack t;
+         t.zone.id              = (ulong)swings[i].time;
+         t.zone.creationTime    = swings[i].time;
+         t.zone.timeframe       = tf;
+         t.zone.touchCount      = 1;
+         t.zone.mitigationState = STATE_UNMITIGATED;
+         if(swings[i].type == SWING_HIGH)
+         {
+            t.zone.type        = ZONE_SUPPLY;
+            t.zone.topPrice    = swings[i].price;
+            t.zone.bottomPrice = swings[i].price - zWidth;
+         }
+         else
+         {
+            t.zone.type        = ZONE_DEMAND;
+            t.zone.bottomPrice = swings[i].price;
+            t.zone.topPrice    = swings[i].price + zWidth;
+         }
+         t.zone.meanPrice = (t.zone.topPrice + t.zone.bottomPrice) * 0.5;
+         t.originBar = swings[i].barPos;
+         t.formAtr   = zAtr;
+         t.maxDisp   = 0.0;
+
+         rawCnt++;
+         ArrayResize(raw, rawCnt);
+         raw[rawCnt - 1] = t;
+      }
+
+      if(rawCnt == 0)
+         return;
+
+      bool merged[];
+      ArrayResize(merged, rawCnt);
+      ArrayInitialize(merged, false);
+
+      for(int i = 0; i < rawCnt; i++)
+      {
+         if(merged[i])
+            continue;
+
+         SCausalZoneTrack primary = raw[i];
+         double tol = primary.formAtr * 1.0;
+
+         for(int j = i + 1; j < rawCnt; j++)
+         {
+            if(merged[j] || raw[j].zone.type != primary.zone.type)
+               continue;
+
+            if(MathAbs(raw[j].zone.meanPrice - primary.zone.meanPrice) <= tol)
+            {
+               primary.zone.topPrice     = MathMax(primary.zone.topPrice, raw[j].zone.topPrice);
+               primary.zone.bottomPrice  = MathMin(primary.zone.bottomPrice, raw[j].zone.bottomPrice);
+               primary.zone.meanPrice    = (primary.zone.topPrice + primary.zone.bottomPrice) * 0.5;
+               primary.zone.touchCount  += raw[j].zone.touchCount;
+               primary.zone.creationTime = MathMin(primary.zone.creationTime, raw[j].zone.creationTime);
+               primary.originBar         = MathMin(primary.originBar, raw[j].originBar);
+               primary.formAtr           = MathMax(primary.formAtr, raw[j].formAtr);
+               merged[j] = true;
+            }
+         }
+
+         bool isMit = false;
+         int touches = primary.zone.touchCount;
+         double maxDisp = 0.0;
+         for(int b = primary.originBar + 1; b <= currentBar; b++)
+         {
+            if(primary.zone.type == ZONE_DEMAND)
+            {
+               if(chronRates[b].close < primary.zone.bottomPrice)
+               {
+                  isMit = true;
+                  break;
+               }
+               if(chronRates[b].low <= primary.zone.topPrice && chronRates[b].low >= primary.zone.bottomPrice)
+               {
+                  touches++;
+                  if(primary.zone.mitigationState == STATE_UNMITIGATED)
+                     primary.zone.mitigationState = STATE_PARTIAL;
+                  double d = chronRates[b].high - primary.zone.topPrice;
+                  if(d > maxDisp) maxDisp = d;
+               }
+            }
+            else
+            {
+               if(chronRates[b].close > primary.zone.topPrice)
+               {
+                  isMit = true;
+                  break;
+               }
+               if(chronRates[b].high >= primary.zone.bottomPrice && chronRates[b].high <= primary.zone.topPrice)
+               {
+                  touches++;
+                  if(primary.zone.mitigationState == STATE_UNMITIGATED)
+                     primary.zone.mitigationState = STATE_PARTIAL;
+                  double d = primary.zone.bottomPrice - chronRates[b].low;
+                  if(d > maxDisp) maxDisp = d;
+               }
+            }
+         }
+
+         if(isMit)
+            continue;
+
+         primary.zone.touchCount = MathMin(touches, 6);
+         primary.maxDisp = maxDisp;
+         int score = CZoneEngine::GetTimeframeScore(tf) +
+                     CZoneEngine::GetRecencyScore(currentBar - primary.originBar) +
+                     CZoneEngine::GetTouchScore(primary.zone.touchCount) +
+                     CZoneEngine::GetReactionScore(primary.maxDisp, primary.formAtr);
+         primary.zone.strengthScore = MathMin(100, MathMax(0, score));
+
+         if(primary.zone.strengthScore >= 30)
+         {
+            zoneCount++;
+            ArrayResize(activeZones, zoneCount);
+            activeZones[zoneCount - 1] = primary;
+         }
+      }
+
+      SyncZonesToMarketData();
+   }
+
+   void SyncZonesToMarketData()
+   {
+      data.ClearZones();
+      for(int i = 0; i < zoneCount; i++)
+      {
+         if(activeZones[i].zone.mitigationState != STATE_MITIGATED)
+            data.AddZone(activeZones[i].zone);
       }
    }
 
-   if(maxValidIdx < (leftBars + rightBars + 5))
-      return 0;
-
-   SCausalSwing swings[];
-   int swCount = 0;
-
-   for(int i = leftBars; i <= maxValidIdx - rightBars; i++)
+   void RebuildPools(const int currentBar)
    {
-      bool isHigh = true;
-      bool isLow  = true;
+      poolCount = 0;
+      ArrayResize(activePools, 0);
+      data.ClearLiquidityPools();
 
-      for(int l = 1; l <= leftBars; l++)
+      if(swingCount < 2)
+         return;
+
+      int minBar = MathMax(0, currentBar - 300);
+      for(int tPass = 0; tPass < 2; tPass++)
       {
-         if(htfChron[i].high <= htfChron[i - l].high) isHigh = false;
-         if(htfChron[i].low  >= htfChron[i - l].low)  isLow  = false;
-         if(!isHigh && !isLow) break;
-      }
-      if(isHigh || isLow)
-      {
-         for(int r = 1; r <= rightBars; r++)
+         ENUM_SWING_TYPE st = (tPass == 0) ? SWING_HIGH : SWING_LOW;
+         bool isHigh = (st == SWING_HIGH);
+
+         int idx[];
+         int cnt = 0;
+         for(int i = 0; i < swingCount; i++)
          {
-            if(htfChron[i].high < htfChron[i + r].high) isHigh = false;
-            if(htfChron[i].low  > htfChron[i + r].low)  isLow  = false;
+            if(swings[i].type == st && swings[i].barPos >= minBar)
+            {
+               cnt++;
+               ArrayResize(idx, cnt);
+               idx[cnt - 1] = i;
+            }
+         }
+         if(cnt < 2)
+            continue;
+
+         bool used[];
+         ArrayResize(used, cnt);
+         ArrayInitialize(used, false);
+
+         for(int a = 0; a < cnt; a++)
+         {
+            if(used[a]) continue;
+            double sumP = swings[idx[a]].price;
+            double hiP  = sumP;
+            double loP  = sumP;
+            datetime fT = swings[idx[a]].time;
+            datetime lT = fT;
+            int lastPos = swings[idx[a]].barPos;
+            int touches = 1;
+            double tol  = swings[idx[a]].atr * 0.20;
+            if(tol <= 0.0) continue;
+
+            for(int b = a + 1; b < cnt; b++)
+            {
+               if(used[b]) continue;
+               double meanP = sumP / touches;
+               if(MathAbs(swings[idx[b]].price - meanP) <= tol)
+               {
+                  used[b] = true;
+                  touches++;
+                  sumP += swings[idx[b]].price;
+                  hiP   = MathMax(hiP, swings[idx[b]].price);
+                  loP   = MathMin(loP, swings[idx[b]].price);
+                  if(swings[idx[b]].time > lT)
+                  {
+                     lT      = swings[idx[b]].time;
+                     lastPos = swings[idx[b]].barPos;
+                  }
+               }
+            }
+
+            if(touches < 2) continue;
+            used[a] = true;
+
+            double trigLvl = isHigh ? hiP : loP;
+            bool broken = false;
+            for(int bar = lastPos + 1; bar <= currentBar; bar++)
+            {
+               bool bodyBreak = isHigh ? (chronRates[bar].close > trigLvl) : (chronRates[bar].close < trigLvl);
+               bool oldWick   = ((currentBar - bar) > 10) &&
+                                (isHigh ? (chronRates[bar].high > trigLvl) : (chronRates[bar].low < trigLvl));
+               if(bodyBreak || oldWick)
+               {
+                  broken = true;
+                  break;
+               }
+            }
+
+            if(!broken)
+            {
+               SLiquidityPool pool;
+               pool.id         = (ulong)lT;
+               pool.type       = isHigh ? LIQ_EQH : LIQ_EQL;
+               pool.price      = sumP / touches;
+               pool.upperPrice = hiP;
+               pool.lowerPrice = loP;
+               pool.firstTime  = fT;
+               pool.lastTime   = lT;
+               pool.touchCount = touches;
+               pool.isSwept    = false;
+               pool.timeframe  = tf;
+
+               poolCount++;
+               ArrayResize(activePools, poolCount);
+               activePools[poolCount - 1] = pool;
+               data.AddLiquidityPool(pool);
+            }
+         }
+      }
+   }
+
+   void StepBar(const int k)
+   {
+      double atr = chronAtr[k];
+      bool swingUpdated = false;
+
+      // 1. Causal swing pivot confirmation (strictly closed right bars)
+      int candIdx = k - InpSwingRightBars;
+      if(candIdx >= InpSwingLeftBars)
+      {
+         bool isHigh = true;
+         bool isLow  = true;
+         for(int l = 1; l <= InpSwingLeftBars; l++)
+         {
+            if(chronRates[candIdx].high <= chronRates[candIdx - l].high) isHigh = false;
+            if(chronRates[candIdx].low  >= chronRates[candIdx - l].low)  isLow  = false;
             if(!isHigh && !isLow) break;
          }
-      }
-
-      if(!isHigh && !isLow)
-         continue;
-
-      ENUM_SWING_TYPE st = isHigh ? SWING_HIGH : SWING_LOW;
-      double price = isHigh ? htfChron[i].high : htfChron[i].low;
-      double atr   = (htfAtrChron[i] > 0.0 && htfAtrChron[i] != EMPTY_VALUE) ? htfAtrChron[i] : (htfChron[i].high - htfChron[i].low);
-
-      if(swCount == 0)
-      {
-         ArrayResize(swings, 1);
-         swings[0].time   = htfChron[i].time;
-         swings[0].price  = price;
-         swings[0].barPos = i;
-         swings[0].type   = st;
-         swCount = 1;
-         continue;
-      }
-
-      if(swings[swCount - 1].type == st)
-      {
-         if((st == SWING_HIGH && price > swings[swCount - 1].price) ||
-            (st == SWING_LOW  && price < swings[swCount - 1].price))
+         if(isHigh || isLow)
          {
-            swings[swCount - 1].price  = price;
-            swings[swCount - 1].time   = htfChron[i].time;
-            swings[swCount - 1].barPos = i;
+            for(int r = 1; r <= InpSwingRightBars; r++)
+            {
+               if(chronRates[candIdx].high < chronRates[candIdx + r].high) isHigh = false;
+               if(chronRates[candIdx].low  > chronRates[candIdx + r].low)  isLow  = false;
+               if(!isHigh && !isLow) break;
+            }
          }
-         continue;
+
+         if(isHigh != isLow)
+         {
+            ENUM_SWING_TYPE st = isHigh ? SWING_HIGH : SWING_LOW;
+            double swPrice = isHigh ? chronRates[candIdx].high : chronRates[candIdx].low;
+            double candAtr = chronAtr[candIdx];
+
+            if(swingCount == 0)
+            {
+               ArrayResize(swings, 1);
+               swings[0].time   = chronRates[candIdx].time;
+               swings[0].price  = swPrice;
+               swings[0].barPos = candIdx;
+               swings[0].type   = st;
+               swings[0].atr    = candAtr;
+               swingCount = 1;
+
+               CSwingPoint* pt = new CSwingPoint(swings[0].time, swPrice, candIdx, st, candAtr);
+               pt.SetConfirmed(true);
+               pt.SetStrengthScore(50);
+               data.AddSwing(pt);
+               swingUpdated = true;
+            }
+            else if(swings[swingCount - 1].type == st)
+            {
+               if((st == SWING_HIGH && swPrice > swings[swingCount - 1].price) ||
+                  (st == SWING_LOW  && swPrice < swings[swingCount - 1].price))
+               {
+                  swings[swingCount - 1].price  = swPrice;
+                  swings[swingCount - 1].time   = chronRates[candIdx].time;
+                  swings[swingCount - 1].barPos = candIdx;
+                  swings[swingCount - 1].atr    = candAtr;
+
+                  CSwingPoint* latest = data.GetLatestSwing();
+                  if(latest != NULL)
+                  {
+                     latest.SetPrice(swPrice);
+                     latest.SetTime(swings[swingCount - 1].time);
+                     latest.SetBarIndex(candIdx);
+                     latest.SetAtr(candAtr);
+                  }
+                  swingUpdated = true;
+               }
+            }
+            else if((candIdx - swings[swingCount - 1].barPos) >= InpMinBarsBetweenSwings &&
+                    (!InpFilterNoiseWithATR || candAtr <= 0.0 ||
+                     MathAbs(swPrice - swings[swingCount - 1].price) >= (InpATRMultiplier * candAtr)))
+            {
+               swingCount++;
+               ArrayResize(swings, swingCount);
+               swings[swingCount - 1].time   = chronRates[candIdx].time;
+               swings[swingCount - 1].price  = swPrice;
+               swings[swingCount - 1].barPos = candIdx;
+               swings[swingCount - 1].type   = st;
+               swings[swingCount - 1].atr    = candAtr;
+
+               CSwingPoint* pt = new CSwingPoint(swings[swingCount - 1].time, swPrice, candIdx, st, candAtr);
+               pt.SetConfirmed(true);
+               pt.SetStrengthScore(60);
+               data.AddSwing(pt);
+               swingUpdated = true;
+            }
+         }
       }
 
-      if((i - swings[swCount - 1].barPos) < minBarsBetween)
-         continue;
-      if(atr > 0.0 && MathAbs(price - swings[swCount - 1].price) < (atrMult * atr))
-         continue;
+      if(swingUpdated)
+      {
+         structure.Analyze(data);
+         if(structure.HasConfirmedCHoCH())
+         {
+            hasFreshCHoCH = true;
+            lastChochDir  = structure.LastChochDirection();
+         }
+         RebuildZones(k);
+         RebuildPools(k);
+      }
 
-      swCount++;
-      ArrayResize(swings, swCount);
-      swings[swCount - 1].time   = htfChron[i].time;
-      swings[swCount - 1].price  = price;
-      swings[swCount - 1].barPos = i;
-      swings[swCount - 1].type   = st;
+      // 2. Causal FVG & Order Block Detection completed at bar k (impulse bar k-1)
+      if(k >= 3)
+      {
+         double impAtr = chronAtr[k - 1];
+         bool bullFvg = (chronRates[k].low  > chronRates[k - 2].high) && ((chronRates[k].low - chronRates[k - 2].high) >= (0.35 * impAtr));
+         bool bearFvg = (chronRates[k].high < chronRates[k - 2].low)  && ((chronRates[k - 2].low - chronRates[k].high) >= (0.35 * impAtr));
+
+         if(bullFvg || bearFvg)
+         {
+            SFairValueGap fvg;
+            fvg.id          = (ulong)chronRates[k - 1].time;
+            fvg.isBullish   = bullFvg;
+            fvg.time        = chronRates[k - 1].time;
+            fvg.topPrice    = bullFvg ? chronRates[k].low : chronRates[k - 2].low;
+            fvg.bottomPrice = bullFvg ? chronRates[k - 2].high : chronRates[k].high;
+            fvg.midPrice    = (fvg.topPrice + fvg.bottomPrice) * 0.5;
+            fvg.state       = STATE_UNMITIGATED;
+            fvg.fillPercentage = 0.0;
+
+            fvgCount++;
+            ArrayResize(activeFVGs, fvgCount);
+            activeFVGs[fvgCount - 1] = fvg;
+
+            double impBody = bullFvg ? (chronRates[k - 1].close - chronRates[k - 1].open)
+                                     : (chronRates[k - 1].open  - chronRates[k - 1].close);
+            if(impBody >= (0.8 * impAtr))
+            {
+               int obIdx = k - 2;
+               if(bullFvg  && chronRates[obIdx].close >= chronRates[obIdx].open && obIdx > 0) obIdx--;
+               if(!bullFvg && chronRates[obIdx].close <= chronRates[obIdx].open && obIdx > 0) obIdx--;
+
+               // Check whether bars between obIdx+1 and k already closed past OB invalidation
+               bool alreadyBroken = false;
+               for(int b = obIdx + 1; b <= k; b++)
+               {
+                  if((bullFvg  && chronRates[b].close < chronRates[obIdx].low) ||
+                     (!bullFvg && chronRates[b].close > chronRates[obIdx].high))
+                  {
+                     alreadyBroken = true;
+                     break;
+                  }
+               }
+
+               if(!alreadyBroken)
+               {
+                  SOrderBlock ob;
+                  ob.id          = (ulong)chronRates[obIdx].time;
+                  ob.isBullish   = bullFvg;
+                  ob.time        = chronRates[obIdx].time;
+                  ob.openPrice   = chronRates[obIdx].open;
+                  ob.closePrice  = chronRates[obIdx].close;
+                  ob.highPrice   = chronRates[obIdx].high;
+                  ob.lowPrice    = chronRates[obIdx].low;
+                  ob.fvgGapSize  = fvg.topPrice - fvg.bottomPrice;
+                  ob.isMitigated = false;
+
+                  obCount++;
+                  ArrayResize(activeOBs, obCount);
+                  activeOBs[obCount - 1] = ob;
+               }
+            }
+         }
+      }
+
+      // 3. Incremental Mitigation Updates on Bar k
+      // Zones
+      bool zoneChanged = false;
+      for(int z = zoneCount - 1; z >= 0; z--)
+      {
+         if(k <= activeZones[z].originBar)
+            continue;
+
+         if(activeZones[z].zone.type == ZONE_DEMAND)
+         {
+            if(chronRates[k].close < activeZones[z].zone.bottomPrice)
+            {
+               for(int m = z; m < zoneCount - 1; m++) activeZones[m] = activeZones[m + 1];
+               zoneCount--;
+               ArrayResize(activeZones, zoneCount);
+               zoneChanged = true;
+               continue;
+            }
+            if(chronRates[k].low <= activeZones[z].zone.topPrice && chronRates[k].low >= activeZones[z].zone.bottomPrice)
+            {
+               activeZones[z].zone.touchCount = MathMin(6, activeZones[z].zone.touchCount + 1);
+               if(activeZones[z].zone.mitigationState == STATE_UNMITIGATED)
+                  activeZones[z].zone.mitigationState = STATE_PARTIAL;
+               double d = chronRates[k].high - activeZones[z].zone.topPrice;
+               if(d > activeZones[z].maxDisp) activeZones[z].maxDisp = d;
+               zoneChanged = true;
+            }
+         }
+         else
+         {
+            if(chronRates[k].close > activeZones[z].zone.topPrice)
+            {
+               for(int m = z; m < zoneCount - 1; m++) activeZones[m] = activeZones[m + 1];
+               zoneCount--;
+               ArrayResize(activeZones, zoneCount);
+               zoneChanged = true;
+               continue;
+            }
+            if(chronRates[k].high >= activeZones[z].zone.bottomPrice && chronRates[k].high <= activeZones[z].zone.topPrice)
+            {
+               activeZones[z].zone.touchCount = MathMin(6, activeZones[z].zone.touchCount + 1);
+               if(activeZones[z].zone.mitigationState == STATE_UNMITIGATED)
+                  activeZones[z].zone.mitigationState = STATE_PARTIAL;
+               double d = activeZones[z].zone.bottomPrice - chronRates[k].low;
+               if(d > activeZones[z].maxDisp) activeZones[z].maxDisp = d;
+               zoneChanged = true;
+            }
+         }
+
+         if(zoneChanged)
+         {
+            int score = CZoneEngine::GetTimeframeScore(tf) +
+                        CZoneEngine::GetRecencyScore(k - activeZones[z].originBar) +
+                        CZoneEngine::GetTouchScore(activeZones[z].zone.touchCount) +
+                        CZoneEngine::GetReactionScore(activeZones[z].maxDisp, activeZones[z].formAtr);
+            activeZones[z].zone.strengthScore = MathMin(100, MathMax(0, score));
+         }
+      }
+      if(zoneChanged)
+         SyncZonesToMarketData();
+
+      // Order Blocks (skip newly created OB on bar k whose candle was <= k-2)
+      data.ClearOrderBlocks();
+      for(int o = obCount - 1; o >= 0; o--)
+      {
+         bool mit = (activeOBs[o].isBullish  && chronRates[k].close < activeOBs[o].lowPrice) ||
+                    (!activeOBs[o].isBullish && chronRates[k].close > activeOBs[o].highPrice);
+         if(mit)
+         {
+            for(int m = o; m < obCount - 1; m++) activeOBs[m] = activeOBs[m + 1];
+            obCount--;
+            ArrayResize(activeOBs, obCount);
+            continue;
+         }
+      }
+      for(int o = 0; o < obCount; o++)
+         data.AddOrderBlock(activeOBs[o]);
+
+      // FVGs
+      data.ClearFVGs();
+      for(int f = fvgCount - 1; f >= 0; f--)
+      {
+         // Only check mitigation on bars strictly after creation bar k
+         if(chronRates[k].time > activeFVGs[f].time && k >= 3 && activeFVGs[f].time < chronRates[k - 1].time)
+         {
+            if(activeFVGs[f].isBullish)
+            {
+               if(chronRates[k].low <= activeFVGs[f].bottomPrice)
+               {
+                  for(int m = f; m < fvgCount - 1; m++) activeFVGs[m] = activeFVGs[m + 1];
+                  fvgCount--;
+                  ArrayResize(activeFVGs, fvgCount);
+                  continue;
+               }
+               if(chronRates[k].low <= activeFVGs[f].midPrice)
+               {
+                  activeFVGs[f].state = STATE_PARTIAL;
+                  activeFVGs[f].fillPercentage = 50.0;
+               }
+            }
+            else
+            {
+               if(chronRates[k].high >= activeFVGs[f].topPrice)
+               {
+                  for(int m = f; m < fvgCount - 1; m++) activeFVGs[m] = activeFVGs[m + 1];
+                  fvgCount--;
+                  ArrayResize(activeFVGs, fvgCount);
+                  continue;
+               }
+               if(chronRates[k].high >= activeFVGs[f].midPrice)
+               {
+                  activeFVGs[f].state = STATE_PARTIAL;
+                  activeFVGs[f].fillPercentage = 50.0;
+               }
+            }
+         }
+      }
+      for(int f = 0; f < fvgCount; f++)
+         data.AddFVG(activeFVGs[f]);
+
+      // 4. Liquidity Pool Consumption & Wick Sweep Detection on bar k
+      bool matchedHigh = false;
+      bool matchedLow  = false;
+
+      for(int p = poolCount - 1; p >= 0; p--)
+      {
+         if(chronRates[k].time <= activePools[p].lastTime)
+            continue;
+
+         bool isHighLvl = (activePools[p].type == LIQ_EQH);
+         double lvl = isHighLvl ? activePools[p].upperPrice : activePools[p].lowerPrice;
+         bool wickSweep = CLiquidityEngine::IsWickSweep(chronRates[k], lvl, isHighLvl);
+         bool bodyBreak = isHighLvl ? (chronRates[k].close > lvl) : (chronRates[k].close < lvl);
+
+         if(wickSweep && ((isHighLvl && !matchedHigh) || (!isHighLvl && !matchedLow)))
+         {
+            SLiquiditySweep sw;
+            sw.id               = (ulong)chronRates[k].time;
+            sw.isBullishSweep   = !isHighLvl;
+            sw.sweepPrice       = activePools[p].price;
+            sw.extremeWickPrice = isHighLvl ? chronRates[k].high : chronRates[k].low;
+            sw.time             = chronRates[k].time;
+            sw.barIndex         = 1;
+            sw.isPoolSweep      = true;
+            sw.poolType         = activePools[p].type;
+
+            latestSweep    = sw;
+            latestSweepBar = k;
+            hasRecentSweep = true;
+            if(isHighLvl) matchedHigh = true; else matchedLow = true;
+
+            for(int m = p; m < poolCount - 1; m++) activePools[m] = activePools[m + 1];
+            poolCount--;
+            ArrayResize(activePools, poolCount);
+         }
+         else if(bodyBreak)
+         {
+            for(int m = p; m < poolCount - 1; m++) activePools[m] = activePools[m + 1];
+            poolCount--;
+            ArrayResize(activePools, poolCount);
+         }
+      }
+      data.ClearLiquidityPools();
+      for(int p = 0; p < poolCount; p++)
+         data.AddLiquidityPool(activePools[p]);
+
+      // Also check intact recent confirmed swings for stop-run sweeps
+      int minSwCheck = MathMax(0, swingCount - 20);
+      for(int s = swingCount - 1; s >= minSwCheck; s--)
+      {
+         if(matchedHigh && matchedLow)
+            break;
+
+         bool isHighLvl = (swings[s].type == SWING_HIGH);
+         if((isHighLvl && matchedHigh) || (!isHighLvl && matchedLow))
+            continue;
+         if(isHighLvl  && s == lastSweepHighSwingIdx) continue;
+         if(!isHighLvl && s == lastSweepLowSwingIdx)  continue;
+         if(chronRates[k].time <= swings[s].time)
+            continue;
+
+         double lvl = swings[s].price;
+         bool wickSweep = CLiquidityEngine::IsWickSweep(chronRates[k], lvl, isHighLvl);
+         if(!wickSweep)
+            continue;
+
+         bool brokenPrior = false;
+         for(int b = swings[s].barPos + 1; b < k; b++)
+         {
+            if((isHighLvl && chronRates[b].close > lvl) || (!isHighLvl && chronRates[b].close < lvl))
+            {
+               brokenPrior = true;
+               break;
+            }
+         }
+         if(brokenPrior)
+            continue;
+
+         SLiquiditySweep sw;
+         sw.id               = (ulong)chronRates[k].time;
+         sw.isBullishSweep   = !isHighLvl;
+         sw.sweepPrice       = lvl;
+         sw.extremeWickPrice = isHighLvl ? chronRates[k].high : chronRates[k].low;
+         sw.time             = chronRates[k].time;
+         sw.barIndex         = 1;
+         sw.isPoolSweep      = false;
+         sw.poolType         = LIQ_NONE;
+
+         latestSweep    = sw;
+         latestSweepBar = k;
+         hasRecentSweep = true;
+         if(isHighLvl) { matchedHigh = true; lastSweepHighSwingIdx = s; }
+         else          { matchedLow  = true; lastSweepLowSwingIdx  = s; }
+      }
    }
+};
 
-   if(swCount < 4)
-      return 0;
+// Computes exact base MTF Confluence Score matching CTimeframeManager::CalculateConfluence()
+int ComputeCausalConfluenceScore(const CCausalTierState &macro,
+                                 const CCausalTierState &setup,
+                                 const CCausalTierState &trig,
+                                 const double price)
+{
+   ENUM_TREND_BIAS macroBias   = macro.data.GetTrendBias();
+   ENUM_TREND_BIAS setupBias   = setup.data.GetTrendBias();
+   ENUM_TREND_BIAS triggerBias = trig.data.GetTrendBias();
 
-   // Classify last two highs & last two lows
-   double lastH = 0.0, prevH = 0.0, lastL = 0.0, prevL = 0.0;
-   int hSeen = 0, lSeen = 0;
-
-   for(int s = swCount - 1; s >= 0 && (hSeen < 2 || lSeen < 2); s--)
+   int score = 40;
+   if(macroBias == setupBias && macroBias != BIAS_NEUTRAL)
    {
-      if(swings[s].type == SWING_HIGH && hSeen < 2)
-      {
-         if(hSeen == 0) lastH = swings[s].price;
-         else           prevH = swings[s].price;
-         hSeen++;
-      }
-      else if(swings[s].type == SWING_LOW && lSeen < 2)
-      {
-         if(lSeen == 0) lastL = swings[s].price;
-         else           prevL = swings[s].price;
-         lSeen++;
-      }
+      score += 35;
+      if(triggerBias == macroBias)
+         score += 15;
+   }
+   else if(macroBias != BIAS_NEUTRAL && setupBias == BIAS_NEUTRAL)
+   {
+      score += 15;
+   }
+   else if(macroBias != setupBias && macroBias != BIAS_NEUTRAL && setupBias != BIAS_NEUTRAL)
+   {
+      score -= 25;
    }
 
-   if(hSeen < 2 || lSeen < 2)
-      return 0;
+   if(setup.HasActiveSweep() || trig.HasActiveSweep())
+      score += 10;
 
-   bool hh = (lastH > prevH + epsilon);
-   bool lh = !hh;
-   bool hl = (lastL > prevL + epsilon);
-   bool ll = !hl;
+   if(price > 0.0 && macroBias != BIAS_NEUTRAL)
+   {
+      bool isBull = (macroBias == BIAS_BULLISH);
+      ENUM_ZONE_TYPE alignedZone = isBull ? ZONE_DEMAND : ZONE_SUPPLY;
+      bool inPOI = false;
 
-   if(hh && hl) return 1;
-   if(lh && ll) return -1;
+      for(int z = 0; z < macro.data.TotalZones(); z++)
+      {
+         SZone zn;
+         if(macro.data.GetZone(z, zn) && zn.mitigationState != STATE_MITIGATED && zn.type == alignedZone)
+         {
+            if(price >= zn.bottomPrice && price <= zn.topPrice) { inPOI = true; break; }
+         }
+      }
+      if(!inPOI)
+      {
+         for(int o = 0; o < macro.data.TotalOrderBlocks(); o++)
+         {
+            SOrderBlock ob;
+            if(macro.data.GetOrderBlock(o, ob) && !ob.isMitigated && ob.isBullish == isBull)
+            {
+               if(price >= ob.lowPrice && price <= ob.highPrice) { inPOI = true; break; }
+            }
+         }
+      }
+      if(inPOI)
+         score += 10;
+   }
+
+   return MathMin(100, MathMax(0, score));
+}
+
+int BiasToInt(const ENUM_TREND_BIAS b)
+{
+   if(b == BIAS_BULLISH) return 1;
+   if(b == BIAS_BEARISH) return -1;
    return 0;
 }
 
@@ -216,79 +941,54 @@ int ComputeCausalHTFBias(const MqlRates &htfChron[],
 //+------------------------------------------------------------------+
 void OnStart()
 {
-   ENUM_TIMEFRAMES trigTF = (InpExportTimeframe == PERIOD_CURRENT) ? _Period : InpExportTimeframe;
-   ENUM_TIMEFRAMES htfTF  = InpMacroTimeframe;
+   ENUM_TIMEFRAMES trigTF  = (InpExportTimeframe == PERIOD_CURRENT) ? _Period : InpExportTimeframe;
+   ENUM_TIMEFRAMES setupTF = InpSetupTimeframe;
+   ENUM_TIMEFRAMES macroTF = InpMacroTimeframe;
 
-   int totalNeeded = InpBarsToExport + InpWarmupBars + InpForwardLookahead + 10;
+   int trigNeeded  = InpBarsToExport + InpWarmupBars + InpForwardLookahead + 20;
+   int trigSec     = PeriodSeconds(trigTF);  if(trigSec  <= 0) trigSec  = 900;
+   int setupSec    = PeriodSeconds(setupTF); if(setupSec <= 0) setupSec = 3600;
+   int macroSec    = PeriodSeconds(macroTF); if(macroSec <= 0) macroSec = 14400;
 
-   int minWarmup = InpSwingLeftBars + InpSwingRightBars + 20;
-   MqlRates trigSeries[];
-   ArraySetAsSeries(trigSeries, true);
-   int trigCopied = CopyRates(_Symbol, trigTF, 1, totalNeeded, trigSeries);
-   if(trigCopied < (minWarmup + InpForwardLookahead + 10))
+   int setupNeeded = MathMax(600, (int)MathCeil((double)trigNeeded * trigSec / setupSec) + 250);
+   int macroNeeded = MathMax(600, (int)MathCeil((double)trigNeeded * trigSec / macroSec) + 250);
+
+   CCausalTierState trigState, setupState, macroState;
+   if(!trigState.LoadHistory(_Symbol, trigTF, trigNeeded))
    {
-      Print(StringFormat("[EXPORT ERROR] Insufficient trigger bars for %s %s (Copied=%d).",
-                         _Symbol, CUtilities::PeriodToString(trigTF), trigCopied));
+      Print(StringFormat("[EXPORT ERROR] Insufficient trigger bars for %s %s.", _Symbol, CUtilities::PeriodToString(trigTF)));
+      return;
+   }
+   if(!setupState.LoadHistory(_Symbol, setupTF, setupNeeded))
+   {
+      Print(StringFormat("[EXPORT ERROR] Insufficient setup bars for %s %s.", _Symbol, CUtilities::PeriodToString(setupTF)));
+      return;
+   }
+   if(!macroState.LoadHistory(_Symbol, macroTF, macroNeeded))
+   {
+      Print(StringFormat("[EXPORT ERROR] Insufficient macro bars for %s %s.", _Symbol, CUtilities::PeriodToString(macroTF)));
       return;
    }
 
-   MqlRates htfSeries[];
-   ArraySetAsSeries(htfSeries, true);
-   int htfNeeded = MathMax(600, totalNeeded / 2);
-   int htfCopied = CopyRates(_Symbol, htfTF, 1, htfNeeded, htfSeries);
-   if(htfCopied < 40)
-   {
-      Print(StringFormat("[EXPORT ERROR] Insufficient HTF bars for %s %s (Copied=%d).",
-                         _Symbol, CUtilities::PeriodToString(htfTF), htfCopied));
-      return;
-   }
-
-   // Prepare ATR buffers
-   int trigAtrHandle = iATR(_Symbol, trigTF, InpATRPeriod);
-   int htfAtrHandle  = iATR(_Symbol, htfTF, InpATRPeriod);
-
-   double trigAtrSeries[];
-   double htfAtrSeries[];
-   ArraySetAsSeries(trigAtrSeries, true);
-   ArraySetAsSeries(htfAtrSeries, true);
-
-   bool hasTrigAtr = (trigAtrHandle != INVALID_HANDLE && CopyBuffer(trigAtrHandle, 0, 1, trigCopied, trigAtrSeries) == trigCopied);
-   bool hasHtfAtr  = (htfAtrHandle  != INVALID_HANDLE && CopyBuffer(htfAtrHandle,  0, 1, htfCopied,  htfAtrSeries)  == htfCopied);
-
-   // Reverse to chronological order (index 0 = oldest, count-1 = newest closed bar)
-   MqlRates trigChron[];
-   double   trigAtrChron[];
-   ArrayResize(trigChron, trigCopied);
-   ArrayResize(trigAtrChron, trigCopied);
-   for(int k = 0; k < trigCopied; k++)
-   {
-      int src = trigCopied - 1 - k;
-      trigChron[k]    = trigSeries[src];
-      trigAtrChron[k] = (hasTrigAtr && trigAtrSeries[src] != EMPTY_VALUE && MathIsValidNumber(trigAtrSeries[src]))
-                        ? trigAtrSeries[src]
-                        : (trigSeries[src].high - trigSeries[src].low);
-   }
-
-   MqlRates htfChron[];
-   double   htfAtrChron[];
-   ArrayResize(htfChron, htfCopied);
-   ArrayResize(htfAtrChron, htfCopied);
-   for(int k = 0; k < htfCopied; k++)
-   {
-      int src = htfCopied - 1 - k;
-      htfChron[k]    = htfSeries[src];
-      htfAtrChron[k] = (hasHtfAtr && htfAtrSeries[src] != EMPTY_VALUE && MathIsValidNumber(htfAtrSeries[src]))
-                       ? htfAtrSeries[src]
-                       : (htfSeries[src].high - htfSeries[src].low);
-   }
-
-   if(trigAtrHandle != INVALID_HANDLE) IndicatorRelease(trigAtrHandle);
-   if(htfAtrHandle  != INVALID_HANDLE) IndicatorRelease(htfAtrHandle);
+   // Configure exact CSignalGenerator matching InstitutionalSMC_EA
+   CSignalGenerator sigGen;
+   sigGen.SetMinRiskReward(InpExpMinRiskReward);
+   sigGen.SetMinConfluenceScore(InpExpMinConfluence);
+   sigGen.SetSlAtrBuffer(InpExpSlAtrBuffer);
+   sigGen.SetFvgProximityAtr(InpExpFvgProximityAtr);
+   sigGen.SetStopAtrBounds(InpExpMinStopAtrMult, 5.0);
+   sigGen.SetRequireHTFPOI(InpExpRequireHTFPOI);
+   sigGen.SetRequireSetupAlignment(InpExpRequireSetupHarm);
+   sigGen.SetRequireFVGOnly(InpExpRequireFVGMit);
+   sigGen.SetRequireFVGOrSweep(true);
+   sigGen.SetRequireSweepOrCHoCH(InpExpRequireSweepCHoCH);
+   sigGen.SetRequireRejectionCandle(InpExpRequireCandleConf);
 
    double point = SymbolInfoDouble(_Symbol, SYMBOL_POINT);
-   double epsilon = (point > 0.0) ? (point * 0.5) : 0.00001;
+   if(point <= 0.0) point = 0.00001;
+   long spreadPts = SymbolInfoInteger(_Symbol, SYMBOL_SPREAD);
+   double spreadPrice = (double)MathMax(0, spreadPts) * point;
 
-   // Build filename
    string fileName = StringFormat("%s_%s_%s.csv",
                                   InpFilePrefix,
                                   _Symbol,
@@ -301,7 +1001,7 @@ void OnStart()
       return;
    }
 
-   // Standardized CSV Header matching Python/smc_schema.py
+   // Canonical 21 columns + SignalGenerator diagnostic metadata
    FileWrite(handle,
              "Timestamp",
              "Epoch",
@@ -323,321 +1023,179 @@ void OnStart()
              "Lower_Wick_Ratio",
              "Session_Phase",
              "Setup_Direction",
-             "Target_Win_2R");
+             "Target_Win_2R",
+             "Setup_Score",
+             "Risk_Reward",
+             "SL_ATR_Dist",
+             "Has_HTF_POI",
+             "Has_CHoCH");
 
-   // Causal incremental state across trigger bars
-   SCausalSwing trigSwings[];
-   int trigSwCount = 0;
-
-   SCausalOB obs[];
-   int obCount = 0;
-
-   SCausalZone zones[];
-   int zoneCount = 0;
-
-   SCausalFVG fvgs[];
-   int fvgCount = 0;
-
-   int lastSweepHighIdx = -1;
-   int lastSweepLowIdx  = -1;
-
-   int effectiveWarmup = MathMin(InpWarmupBars, MathMax(minWarmup, trigCopied - InpForwardLookahead - 10));
+   int minWarmup = InpSwingLeftBars + InpSwingRightBars + 20;
+   int effectiveWarmup = MathMin(InpWarmupBars, MathMax(minWarmup, trigState.totalBars - InpForwardLookahead - 10));
    int startExportIdx  = MathMax(effectiveWarmup, InpSwingLeftBars + InpSwingRightBars + 10);
-   int endExportIdx    = trigCopied - InpForwardLookahead - 1;
+   int endExportIdx    = trigState.totalBars - InpForwardLookahead - 1;
    int exportedRows    = 0;
+   datetime lastSigTime = 0;
 
-   int htfCursor       = -1;
-   int prevHtfCursor   = -2;
-   int cachedHtfBias   = 0;
-
-   for(int i = InpSwingLeftBars; i <= endExportIdx; i++)
+   for(int i = 0; i <= endExportIdx; i++)
    {
-      double atr = trigAtrChron[i];
-      if(atr <= 0.0) atr = MathMax(point * 10.0, trigChron[i].high - trigChron[i].low);
+      datetime barCloseTime = (datetime)(trigState.chronRates[i].time + trigSec);
 
-      // 1. Confirm Swing Pivot strictly at bar (i - InpSwingRightBars) using only bars <= i
-      int candIdx = i - InpSwingRightBars;
-      if(candIdx >= InpSwingLeftBars)
-      {
-         bool isHigh = true;
-         bool isLow  = true;
-         for(int l = 1; l <= InpSwingLeftBars; l++)
-         {
-            if(trigChron[candIdx].high <= trigChron[candIdx - l].high) isHigh = false;
-            if(trigChron[candIdx].low  >= trigChron[candIdx - l].low)  isLow  = false;
-         }
-         for(int r = 1; r <= InpSwingRightBars; r++)
-         {
-            if(trigChron[candIdx].high < trigChron[candIdx + r].high) isHigh = false;
-            if(trigChron[candIdx].low  > trigChron[candIdx + r].low)  isLow  = false;
-         }
-
-         if(isHigh != isLow)
-         {
-            ENUM_SWING_TYPE st = isHigh ? SWING_HIGH : SWING_LOW;
-            double swPrice = isHigh ? trigChron[candIdx].high : trigChron[candIdx].low;
-            double candAtr = trigAtrChron[candIdx];
-
-            bool accepted = false;
-            if(trigSwCount == 0)
-            {
-               ArrayResize(trigSwings, 1);
-               trigSwings[0].time   = trigChron[candIdx].time;
-               trigSwings[0].price  = swPrice;
-               trigSwings[0].barPos = candIdx;
-               trigSwings[0].type   = st;
-               trigSwCount = 1;
-               accepted = true;
-            }
-            else if(trigSwings[trigSwCount - 1].type == st)
-            {
-               if((st == SWING_HIGH && swPrice > trigSwings[trigSwCount - 1].price) ||
-                  (st == SWING_LOW  && swPrice < trigSwings[trigSwCount - 1].price))
-               {
-                  trigSwings[trigSwCount - 1].price  = swPrice;
-                  trigSwings[trigSwCount - 1].time   = trigChron[candIdx].time;
-                  trigSwings[trigSwCount - 1].barPos = candIdx;
-                  accepted = true;
-               }
-            }
-            else if((candIdx - trigSwings[trigSwCount - 1].barPos) >= InpMinBarsBetweenSwings &&
-                    (!InpFilterNoiseWithATR || candAtr <= 0.0 || MathAbs(swPrice - trigSwings[trigSwCount - 1].price) >= (InpATRMultiplier * candAtr)))
-            {
-               trigSwCount++;
-               ArrayResize(trigSwings, trigSwCount);
-               trigSwings[trigSwCount - 1].time   = trigChron[candIdx].time;
-               trigSwings[trigSwCount - 1].price  = swPrice;
-               trigSwings[trigSwCount - 1].barPos = candIdx;
-               trigSwings[trigSwCount - 1].type   = st;
-               accepted = true;
-            }
-
-            if(accepted)
-            {
-               SCausalZone z;
-               z.type          = isHigh ? ZONE_SUPPLY : ZONE_DEMAND;
-               z.topPrice      = isHigh ? swPrice : (swPrice + atr * 0.5);
-               z.bottomPrice   = isHigh ? (swPrice - atr * 0.5) : swPrice;
-               z.strengthScore = 65;
-               z.mitigated     = false;
-               zoneCount++;
-               ArrayResize(zones, zoneCount);
-               zones[zoneCount - 1] = z;
-            }
-         }
-      }
-
-      // 2. Detect Causal 3-Candle FVG & Order Block completed on bar i
-      if(i >= 3)
-      {
-         bool bullFvg = (trigChron[i].low > trigChron[i - 2].high) && ((trigChron[i].low - trigChron[i - 2].high) >= (0.35 * atr));
-         bool bearFvg = (trigChron[i].high < trigChron[i - 2].low) && ((trigChron[i - 2].low - trigChron[i].high) >= (0.35 * atr));
-
-         if(bullFvg || bearFvg)
-         {
-            SCausalFVG f;
-            f.isBullish   = bullFvg;
-            f.topPrice    = bullFvg ? trigChron[i].low : trigChron[i - 2].low;
-            f.bottomPrice = bullFvg ? trigChron[i - 2].high : trigChron[i].high;
-            f.midPrice    = (f.topPrice + f.bottomPrice) * 0.5;
-            f.mitigated   = false;
-            fvgCount++;
-            ArrayResize(fvgs, fvgCount);
-            fvgs[fvgCount - 1] = f;
-
-            double impBody = bullFvg ? (trigChron[i - 1].close - trigChron[i - 1].open)
-                                     : (trigChron[i - 1].open  - trigChron[i - 1].close);
-            if(impBody >= (0.8 * atr))
-            {
-               int obIdx = i - 2;
-               if(bullFvg && trigChron[obIdx].close >= trigChron[obIdx].open && obIdx > 0) obIdx--;
-               if(!bullFvg && trigChron[obIdx].close <= trigChron[obIdx].open && obIdx > 0) obIdx--;
-
-               SCausalOB ob;
-               ob.isBullish = bullFvg;
-               ob.highPrice = trigChron[obIdx].high;
-               ob.lowPrice  = trigChron[obIdx].low;
-               ob.midPrice  = (ob.highPrice + ob.lowPrice) * 0.5;
-               ob.mitigated = false;
-               obCount++;
-               ArrayResize(obs, obCount);
-               obs[obCount - 1] = ob;
-            }
-         }
-      }
-
-      // 3. Update Mitigation on bar i Close
-      for(int z = 0; z < zoneCount; z++)
-      {
-         if(zones[z].mitigated) continue;
-         if((zones[z].type == ZONE_DEMAND && trigChron[i].close < zones[z].bottomPrice) ||
-            (zones[z].type == ZONE_SUPPLY && trigChron[i].close > zones[z].topPrice))
-            zones[z].mitigated = true;
-      }
-      for(int o = 0; o < obCount; o++)
-      {
-         if(obs[o].mitigated) continue;
-         if((obs[o].isBullish && trigChron[i].close < obs[o].lowPrice) ||
-            (!obs[o].isBullish && trigChron[i].close > obs[o].highPrice))
-            obs[o].mitigated = true;
-      }
-      for(int f = 0; f < fvgCount; f++)
-      {
-         if(fvgs[f].mitigated) continue;
-         if((fvgs[f].isBullish && trigChron[i].low <= fvgs[f].bottomPrice) ||
-            (!fvgs[f].isBullish && trigChron[i].high >= fvgs[f].topPrice))
-            fvgs[f].mitigated = true;
-      }
+      macroState.AdvanceToCloseTime(barCloseTime);
+      setupState.AdvanceToCloseTime(barCloseTime);
+      trigState.AdvanceToCloseTime(barCloseTime);
 
       if(i < startExportIdx)
          continue;
 
-      // 4. Extract Point-in-Time Features for Bar i
-      double closeP = trigChron[i].close;
+      double atr    = trigState.chronAtr[i];
+      double closeP = trigState.chronRates[i].close;
+      double bid    = closeP;
+      double ask    = closeP + spreadPrice;
 
-      // Nearest active OB distance in ATR
+      // 1. Extract Point-in-Time Structural Features from Real Tier Repositories
       double minObDistAtr = 99.0;
-      for(int o = 0; o < obCount; o++)
+      for(int o = 0; o < trigState.data.TotalOrderBlocks(); o++)
       {
-         if(obs[o].mitigated) continue;
-         double d = MathAbs(closeP - obs[o].midPrice) / atr;
-         if(d < minObDistAtr) minObDistAtr = d;
+         SOrderBlock ob;
+         if(trigState.data.GetOrderBlock(o, ob) && !ob.isMitigated)
+         {
+            double mid = (ob.highPrice + ob.lowPrice) * 0.5;
+            double d = MathAbs(closeP - mid) / atr;
+            if(d < minObDistAtr) minObDistAtr = d;
+         }
       }
 
-      // Nearest active FVG & Inside FVG check
       double minFvgDistAtr = 99.0;
       int inFvg = 0;
-      for(int f = 0; f < fvgCount; f++)
+      for(int f = 0; f < trigState.data.TotalFVGs(); f++)
       {
-         if(fvgs[f].mitigated) continue;
-         if(closeP >= fvgs[f].bottomPrice && closeP <= fvgs[f].topPrice)
-            inFvg = 1;
-         double d = MathAbs(closeP - fvgs[f].midPrice) / atr;
-         if(d < minFvgDistAtr) minFvgDistAtr = d;
+         SFairValueGap fvg;
+         if(trigState.data.GetFVG(f, fvg) && fvg.state != STATE_MITIGATED)
+         {
+            if(closeP >= fvg.bottomPrice && closeP <= fvg.topPrice)
+               inFvg = 1;
+            double d = MathAbs(closeP - fvg.midPrice) / atr;
+            if(d < minFvgDistAtr) minFvgDistAtr = d;
+         }
       }
 
-      // Active Zone Strength Score (0-100) for zone containing or within 1 ATR of closeP
       int activeZoneScore = 0;
-      for(int z = zoneCount - 1; z >= 0; z--)
+      for(int z = 0; z < trigState.data.TotalZones(); z++)
       {
-         if(zones[z].mitigated) continue;
-         if(closeP >= (zones[z].bottomPrice - atr) && closeP <= (zones[z].topPrice + atr))
+         SZone zn;
+         if(trigState.data.GetZone(z, zn) && zn.mitigationState != STATE_MITIGATED)
          {
-            activeZoneScore = zones[z].strengthScore;
-            break;
+            if(closeP >= (zn.bottomPrice - atr) && closeP <= (zn.topPrice + atr))
+            {
+               if(zn.strengthScore > activeZoneScore)
+                  activeZoneScore = zn.strengthScore;
+            }
          }
       }
 
-      // Sweep Forming (0 or 1)
-      int isSweepForming = 0;
-      double latestHighP = 0.0, latestLowP = 0.0;
-      int latestHighIdx = -1, latestLowIdx = -1;
-      for(int s = trigSwCount - 1; s >= 0 && (latestHighIdx < 0 || latestLowIdx < 0); s--)
+      SLiquiditySweep trigSweep = trigState.GetSweepForEval();
+      bool hasTrigSweep = trigState.HasActiveSweep();
+      int isSweepForming = (hasTrigSweep && trigSweep.barIndex == 1) ? 1 : 0;
+
+      int htfBias  = BiasToInt(macroState.data.GetTrendBias());
+      int trigBias = BiasToInt(trigState.data.GetTrendBias());
+
+      double range     = trigState.chronRates[i].high - trigState.chronRates[i].low;
+      double bodyRatio = MathAbs(trigState.chronRates[i].close - trigState.chronRates[i].open) / atr;
+      double upperWick = (range > 0.0) ? (trigState.chronRates[i].high - MathMax(trigState.chronRates[i].open, trigState.chronRates[i].close)) / range : 0.0;
+      double lowerWick = (range > 0.0) ? (MathMin(trigState.chronRates[i].open, trigState.chronRates[i].close) - trigState.chronRates[i].low) / range : 0.0;
+
+      // 2. Evaluate Exact SignalGenerator Setup Parity
+      int baseMtfScore = ComputeCausalConfluenceScore(macroState, setupState, trigState, bid);
+      SSignalSetup buySig, sellSig, chosenSig;
+      bool hasBuy  = sigGen.EvaluateSetupFromData(_Symbol, true,  macroState.data, setupState.data, trigState.data,
+                                                  bid, ask, atr, baseMtfScore,
+                                                  hasTrigSweep, trigSweep, trigState.hasFreshCHoCH, trigState.lastChochDir, buySig);
+      bool hasSell = sigGen.EvaluateSetupFromData(_Symbol, false, macroState.data, setupState.data, trigState.data,
+                                                  bid, ask, atr, baseMtfScore,
+                                                  hasTrigSweep, trigSweep, trigState.hasFreshCHoCH, trigState.lastChochDir, sellSig);
+
+      if(InpExpRequireCandleConf)
       {
-         if(trigSwings[s].type == SWING_HIGH && latestHighIdx < 0)
-         {
-            latestHighP   = trigSwings[s].price;
-            latestHighIdx = trigSwings[s].barPos;
-         }
-         if(trigSwings[s].type == SWING_LOW && latestLowIdx < 0)
-         {
-            latestLowP   = trigSwings[s].price;
-            latestLowIdx = trigSwings[s].barPos;
-         }
-      }
-      int sweepDir = 0;
-      if(latestHighIdx >= 0 && latestHighIdx != lastSweepHighIdx &&
-         trigChron[i].high > latestHighP && trigChron[i].close < latestHighP && trigChron[i].open < latestHighP)
-      {
-         isSweepForming   = 1;
-         sweepDir         = -1;
-         lastSweepHighIdx = latestHighIdx;
-      }
-      else if(latestLowIdx >= 0 && latestLowIdx != lastSweepLowIdx &&
-              trigChron[i].low < latestLowP && trigChron[i].close > latestLowP && trigChron[i].open > latestLowP)
-      {
-         isSweepForming  = 1;
-         sweepDir        = 1;
-         lastSweepLowIdx = latestLowIdx;
+         if(hasBuy  && trigState.chronRates[i].close <= trigState.chronRates[i].open) hasBuy  = false;
+         if(hasSell && trigState.chronRates[i].close >= trigState.chronRates[i].open) hasSell = false;
       }
 
-      // Trigger Bias (-1, 0, 1)
-      int trigBias = 0;
-      if(trigSwCount >= 4)
-      {
-         double h0 = 0.0, h1 = 0.0, l0 = 0.0, l1 = 0.0;
-         int hs = 0, ls = 0;
-         for(int s = trigSwCount - 1; s >= 0 && (hs < 2 || ls < 2); s--)
-         {
-            if(trigSwings[s].type == SWING_HIGH && hs < 2) { if(hs == 0) h0 = trigSwings[s].price; else h1 = trigSwings[s].price; hs++; }
-            if(trigSwings[s].type == SWING_LOW  && ls < 2) { if(ls == 0) l0 = trigSwings[s].price; else l1 = trigSwings[s].price; ls++; }
-         }
-         if(hs == 2 && ls == 2)
-         {
-            if(h0 > h1 + epsilon && l0 > l1 + epsilon) trigBias = 1;
-            else if(h0 <= h1 + epsilon && l0 <= l1 + epsilon) trigBias = -1;
-         }
-      }
-
-      // Causal HTF Bias (-1, 0, 1) - recompute only when new HTF bar closes
-      while((htfCursor + 1) < htfCopied && htfChron[htfCursor + 1].time <= trigChron[i].time)
-         htfCursor++;
-
-      if(htfCursor != prevHtfCursor)
-      {
-         cachedHtfBias = ComputeCausalHTFBias(htfChron, htfAtrChron, htfCopied, trigChron[i].time,
-                                              InpSwingLeftBars, InpSwingRightBars, InpMinBarsBetweenSwings,
-                                              InpATRMultiplier, epsilon);
-         prevHtfCursor = htfCursor;
-      }
-      int htfBias = cachedHtfBias;
-
-      // Candle anatomy ratios
-      double range = trigChron[i].high - trigChron[i].low;
-      double bodyRatio = MathAbs(trigChron[i].close - trigChron[i].open) / atr;
-      double upperWick = (range > 0.0) ? (trigChron[i].high - MathMax(trigChron[i].open, trigChron[i].close)) / range : 0.0;
-      double lowerWick = (range > 0.0) ? (MathMin(trigChron[i].open, trigChron[i].close) - trigChron[i].low)  / range : 0.0;
-
-      // Setup Direction (-1, 0, 1) & Conservative Forward 2R Outcome Label
       int setupDir = 0;
-      if(htfBias == 1 && (trigBias == 1 || sweepDir == 1 || inFvg == 1))
-         setupDir = 1;
-      else if(htfBias == -1 && (trigBias == -1 || sweepDir == -1 || inFvg == 1))
-         setupDir = -1;
+      if(hasBuy && hasSell)
+         chosenSig = (buySig.confluenceScore >= sellSig.confluenceScore) ? buySig : sellSig;
+      else if(hasBuy)
+         chosenSig = buySig;
+      else if(hasSell)
+         chosenSig = sellSig;
 
+      if(chosenSig.direction != SIGNAL_NONE && chosenSig.signalTime != lastSigTime)
+      {
+         setupDir = (chosenSig.direction == SIGNAL_BUY) ? 1 : -1;
+         lastSigTime = chosenSig.signalTime;
+      }
+
+      // 3. Conservative Forward Outcome Labeling using Exact Structural SL & TP
       int targetWin = 0;
+      int setupScore = 0;
+      double riskReward = 0.0;
+      double slAtrDist = 0.0;
+      int hasHtfPoi = 0;
+      int hasChoch = trigState.hasFreshCHoCH ? 1 : 0;
+
       if(setupDir != 0)
       {
-         double entryP = trigChron[i + 1].open;
-         double slDist = MathMax(atr * 1.25, point * 10.0);
-         double slP    = (setupDir == 1) ? (entryP - slDist) : (entryP + slDist);
-         double tpP    = (setupDir == 1) ? (entryP + slDist * InpLabelRiskReward) : (entryP - slDist * InpLabelRiskReward);
+         setupScore = chosenSig.confluenceScore;
+         riskReward = chosenSig.riskReward;
+         slAtrDist  = MathAbs(chosenSig.entryPrice - chosenSig.stopLoss) / atr;
+         hasHtfPoi  = chosenSig.hasHTFZoneOrOB ? 1 : 0;
 
-         for(int fwd = i + 1; fwd <= i + InpForwardLookahead; fwd++)
+         double entryP = trigState.chronRates[i + 1].open + ((setupDir == 1) ? spreadPrice : 0.0);
+         double slP    = chosenSig.stopLoss;
+         double tpP    = chosenSig.takeProfit;
+
+         // Ensure next-bar open didn't gap past structural SL/TP
+         bool validFill = (setupDir == 1) ? (entryP > slP && entryP < tpP)
+                                          : (entryP < slP && entryP > tpP);
+         if(validFill)
          {
-            bool hitSL = (setupDir == 1) ? (trigChron[fwd].low  <= slP) : (trigChron[fwd].high >= slP);
-            bool hitTP = (setupDir == 1) ? (trigChron[fwd].high >= tpP) : (trigChron[fwd].low  <= tpP);
-            if(hitSL)
+            for(int fwd = i + 1; fwd <= i + InpForwardLookahead; fwd++)
             {
-               targetWin = 0; // Conservative: SL wins ties within same bar
-               break;
+               bool hitSL = (setupDir == 1) ? (trigState.chronRates[fwd].low  <= slP)
+                                            : (trigState.chronRates[fwd].high >= slP);
+               bool hitTP = (setupDir == 1) ? (trigState.chronRates[fwd].high >= tpP)
+                                            : (trigState.chronRates[fwd].low  <= tpP);
+               if(hitSL)
+               {
+                  targetWin = 0; // Conservative: SL wins ties within same bar
+                  break;
+               }
+               if(hitTP)
+               {
+                  targetWin = 1;
+                  break;
+               }
             }
-            if(hitTP)
-            {
-               targetWin = 1;
-               break;
-            }
+         }
+         else
+         {
+            setupDir   = 0;
+            setupScore = 0;
+            riskReward = 0.0;
+            slAtrDist  = 0.0;
+            hasHtfPoi  = 0;
          }
       }
 
       FileWrite(handle,
-                TimeToString(trigChron[i].time, TIME_DATE | TIME_MINUTES),
-                (long)trigChron[i].time,
-                DoubleToString(trigChron[i].open, _Digits),
-                DoubleToString(trigChron[i].high, _Digits),
-                DoubleToString(trigChron[i].low,  _Digits),
-                DoubleToString(trigChron[i].close,_Digits),
-                (long)trigChron[i].tick_volume,
+                TimeToString(trigState.chronRates[i].time, TIME_DATE | TIME_MINUTES),
+                (long)trigState.chronRates[i].time,
+                DoubleToString(trigState.chronRates[i].open,  _Digits),
+                DoubleToString(trigState.chronRates[i].high,  _Digits),
+                DoubleToString(trigState.chronRates[i].low,   _Digits),
+                DoubleToString(trigState.chronRates[i].close, _Digits),
+                (long)trigState.chronRates[i].tick_volume,
                 DoubleToString(atr, _Digits),
                 DoubleToString(minObDistAtr, 4),
                 htfBias,
@@ -649,15 +1207,25 @@ void OnStart()
                 DoubleToString(bodyRatio, 4),
                 DoubleToString(upperWick, 4),
                 DoubleToString(lowerWick, 4),
-                GetSessionPhaseUTC(trigChron[i].time),
+                GetSessionPhaseUTC(trigState.chronRates[i].time),
                 setupDir,
-                targetWin);
+                targetWin,
+                setupScore,
+                DoubleToString(riskReward, 2),
+                DoubleToString(slAtrDist, 4),
+                hasHtfPoi,
+                hasChoch);
 
       exportedRows++;
    }
 
    FileClose(handle);
-   Print(StringFormat("[IMSF EXPORT] Successfully exported %d rows for %s (%s) -> %s",
-                      exportedRows, _Symbol, CUtilities::PeriodToString(trigTF), fileName));
+   Print(StringFormat("[IMSF EXPORT v2.0] Exported %d rows (%s/%s/%s) for %s -> %s",
+                      exportedRows,
+                      CUtilities::PeriodToString(macroTF),
+                      CUtilities::PeriodToString(setupTF),
+                      CUtilities::PeriodToString(trigTF),
+                      _Symbol,
+                      fileName));
 }
 //+------------------------------------------------------------------+

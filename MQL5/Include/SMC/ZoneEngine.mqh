@@ -27,8 +27,9 @@ private:
    int                  m_minScoreToKeep;
    int                  m_atrHandle;
 
+public:
    // Helper: Timeframe weight component (0 - 20 pts)
-   int GetTimeframeScore(const ENUM_TIMEFRAMES tf)
+   static int GetTimeframeScore(const ENUM_TIMEFRAMES tf)
    {
       switch(tf)
       {
@@ -45,7 +46,7 @@ private:
    }
 
    // Helper: Recency decay component (0 - 20 pts)
-   int GetRecencyScore(const int elapsedBars)
+   static int GetRecencyScore(const int elapsedBars)
    {
       if(elapsedBars < 50)   return 20;
       if(elapsedBars < 100)  return 16;
@@ -55,7 +56,7 @@ private:
    }
 
    // Helper: Touch frequency score (0 - 30 pts)
-   int GetTouchScore(const int touches)
+   static int GetTouchScore(const int touches)
    {
       if(touches == 1) return 15;
       if(touches == 2) return 30; // Optimal institutional confirmation
@@ -65,14 +66,13 @@ private:
    }
 
    // Helper: Reaction magnitude score (0 - 30 pts)
-   int GetReactionScore(const double displacement, const double atr)
+   static int GetReactionScore(const double displacement, const double atr)
    {
       if(atr <= 0.0) return 15;
       double ratio = displacement / atr;
       return (int)MathMin(30.0, MathMax(5.0, ratio * 10.0));
    }
 
-public:
    // Default Constructor
    CZoneEngine() :
       m_symbol(_Symbol),
@@ -149,21 +149,45 @@ public:
 
       if(m_atrHandle == INVALID_HANDLE)
          m_atrHandle = iATR(m_symbol, m_timeframe, InpATRPeriod);
-      double atr = CUtilities::ReadATRFromHandle(m_atrHandle, rates, copied, InpATRPeriod);
+      double atrSeries[];
+      CUtilities::FillATRSeries(m_atrHandle, rates, copied, InpATRPeriod, atrSeries);
+      double currentAtr = atrSeries[MathMin(1, copied - 1)];
 
-      double clusterTolerance = atr * m_atrClusterMultiplier;
-      double defaultZoneWidth = atr * m_zoneWidthAtrRatio;
-
-      // Temporary dynamic array for raw candidate zones
-      SZone rawZones[];
+      // Temporary dynamic arrays for raw candidate zones and formation ATRs
+      SZone  rawZones[];
+      double rawAtrs[];
       int rawCount = 0;
 
-      // Step 1: Generate initial raw zones from confirmed swing points
+      // Step 1: Generate initial raw zones from confirmed swing points using formation-bar ATR
       for(int i = 0; i < totalSwings; i++)
       {
          CSwingPoint* pt = marketData.GetSwing(i);
          if(CheckPointer(pt) == POINTER_INVALID || !pt.IsConfirmed())
             continue;
+
+         double zoneAtr = pt.AtrAtFormation();
+         if(zoneAtr <= 0.0)
+         {
+            int barIdx = pt.BarIndex();
+            if(barIdx >= 0 && barIdx < copied && rates[barIdx].time == pt.Time())
+               zoneAtr = atrSeries[barIdx];
+            else
+            {
+               zoneAtr = currentAtr;
+               for(int b = copied - 1; b >= 0; b--)
+               {
+                  if(rates[b].time == pt.Time())
+                  {
+                     zoneAtr = atrSeries[b];
+                     break;
+                  }
+               }
+            }
+         }
+         if(zoneAtr <= 0.0)
+            zoneAtr = currentAtr;
+
+         double zoneWidth = zoneAtr * m_zoneWidthAtrRatio;
 
          SZone zone;
          zone.id           = (ulong)pt.Time();
@@ -176,27 +200,30 @@ public:
          {
             zone.type        = ZONE_SUPPLY;
             zone.topPrice    = pt.Price();
-            zone.bottomPrice = pt.Price() - defaultZoneWidth;
+            zone.bottomPrice = pt.Price() - zoneWidth;
             zone.meanPrice   = (zone.topPrice + zone.bottomPrice) * 0.5;
          }
          else // pt.IsLow()
          {
             zone.type        = ZONE_DEMAND;
             zone.bottomPrice = pt.Price();
-            zone.topPrice    = pt.Price() + defaultZoneWidth;
+            zone.topPrice    = pt.Price() + zoneWidth;
             zone.meanPrice   = (zone.topPrice + zone.bottomPrice) * 0.5;
          }
 
          rawCount++;
          ArrayResize(rawZones, rawCount);
+         ArrayResize(rawAtrs, rawCount);
          rawZones[rawCount - 1] = zone;
+         rawAtrs[rawCount - 1]  = zoneAtr;
       }
 
       if(rawCount == 0)
          return false;
 
-      // Step 2: Cluster & Merge overlapping / adjacent zones
-      SZone clusteredZones[];
+      // Step 2: Cluster & Merge overlapping / adjacent zones using formation ATR
+      SZone  clusteredZones[];
+      double clusteredAtrs[];
       int clusterCount = 0;
       bool mergedFlags[];
       ArrayResize(mergedFlags, rawCount);
@@ -207,7 +234,9 @@ public:
          if(mergedFlags[i])
             continue;
 
-         SZone primary = rawZones[i];
+         SZone  primary    = rawZones[i];
+         double primaryAtr = rawAtrs[i];
+         double clusterTolerance = primaryAtr * m_atrClusterMultiplier;
 
          for(int j = i + 1; j < rawCount; j++)
          {
@@ -224,16 +253,19 @@ public:
                primary.meanPrice   = (primary.topPrice + primary.bottomPrice) * 0.5;
                primary.touchCount += rawZones[j].touchCount;
                primary.creationTime = MathMin(primary.creationTime, rawZones[j].creationTime);
+               primaryAtr = MathMax(primaryAtr, rawAtrs[j]);
                mergedFlags[j] = true;
             }
          }
 
          clusterCount++;
          ArrayResize(clusteredZones, clusterCount);
+         ArrayResize(clusteredAtrs, clusterCount);
          clusteredZones[clusterCount - 1] = primary;
+         clusteredAtrs[clusterCount - 1]  = primaryAtr;
       }
 
-      // Step 3: Mitigation tracking & Touch counting against historical candle closes
+      // Step 3: Mitigation tracking & Touch counting against closed candle bars (b >= 1)
       for(int z = 0; z < clusterCount; z++)
       {
          int touches = clusteredZones[z].touchCount;
@@ -241,8 +273,8 @@ public:
          double maxDisplacement = 0.0;
          int elapsedBars = -1;
 
-         // Traverse bars forward from zone creation time (rates is series-indexed: copied-1 oldest, 0 newest)
-         for(int b = copied - 1; b >= 0; b--)
+         // Traverse closed bars forward from zone creation time (rates is series-indexed: copied-1 oldest, 1 newest closed)
+         for(int b = copied - 1; b >= 1; b--)
          {
             if(rates[b].time >= clusteredZones[z].creationTime)
             {
@@ -299,11 +331,11 @@ public:
 
          clusteredZones[z].touchCount = MathMin(touches, 6);
 
-         // Step 4: Calculate 100-point composite score
+         // Step 4: Calculate 100-point composite score anchored to formation ATR
          int sTF       = GetTimeframeScore(m_timeframe);
          int sRecency  = GetRecencyScore(elapsedBars);
          int sTouch    = GetTouchScore(clusteredZones[z].touchCount);
-         int sReaction = GetReactionScore(maxDisplacement, atr);
+         int sReaction = GetReactionScore(maxDisplacement, clusteredAtrs[z]);
 
          int totalScore = sTF + sRecency + sTouch + sReaction;
          if(isMitigated)

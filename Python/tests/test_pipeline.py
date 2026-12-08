@@ -95,3 +95,21 @@ def test_compare_baseline_vs_ml_rejects_mismatched_prob_length() -> None:
     df = generate_synthetic_smc_dataset(n_bars=50, seed=1)
     with pytest.raises(ValueError, match="win_probs length"):
         compare_baseline_vs_ml(df, np.array([0.5, 0.6]))
+
+
+def test_extended_v2_export_columns_supported_in_preprocess() -> None:
+    df = generate_synthetic_smc_dataset(n_bars=40, seed=9)
+    df["Setup_Score"] = 85
+    df["Risk_Reward"] = 2.65
+    df["SL_ATR_Dist"] = 1.85
+    df["Has_HTF_POI"] = 1
+    df["Has_CHoCH"] = 1
+
+    validate_feature_dataframe(df, require_full_export=True)
+    x, y = preprocess_features(df)
+    assert float(x["Setup_Score"].iloc[0]) == pytest.approx(85.0)
+    assert float(x["Risk_Reward"].iloc[0]) == pytest.approx(2.65)
+    assert float(x["SL_ATR_Dist"].iloc[0]) == pytest.approx(1.85)
+    assert float(x["Has_HTF_POI"].iloc[0]) == 1.0
+    assert float(x["Has_CHoCH"].iloc[0]) == 1.0
+    assert y is not None and len(y) == 40

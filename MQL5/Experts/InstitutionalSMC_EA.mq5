@@ -50,8 +50,10 @@ input group "=== 7. Production Hardening & Trade Management ==="
 input bool            InpUseNewsFilter       = true;            // Suspend Trading Around High-Impact News
 input int             InpNewsPauseMinutes    = 30;              // News Blackout Buffer (Minutes Before/After)
 input bool            InpUseGmtRollover      = true;            // Enforce Daily Rollover Window in UTC
+input int             InpRolloverUtcStartHour= 21;              // UTC Rollover Start Hour (when UseGmtRollover)
 input int             InpRolloverStartMin    = 45;              // Rollover Start Minute
-input int             InpRolloverEndMin      = 30;              // Rollover End Minute
+input int             InpRolloverUtcEndHour  = 23;              // UTC Rollover End Hour (when UseGmtRollover)
+input int             InpRolloverEndMin      = 15;              // Rollover End Minute
 input double          InpMaxSpreadAtrRatio   = 0.25;            // Adaptive Max Spread vs ATR (supports Gold/Synthetics)
 input bool            InpFlattenBeforeWeekend= true;            // Close Open Trades Before Weekend Gap (Fri 20:45)
 input int             InpFridayCloseHour     = 17;              // Friday No-New-Entry Hour (UTC)
@@ -214,7 +216,9 @@ int OnInit()
    g_spreadFilter.SetMaxSpreadPips(InpMaxSpreadPips);
    g_spreadFilter.SetRolloverFilter(InpRolloverFilter);
    g_spreadFilter.SetUseGMT(InpUseGmtRollover);
-   g_spreadFilter.SetRolloverWindow(InpRolloverStartHour, InpRolloverStartMin, InpRolloverEndHour, InpRolloverEndMin);
+   int rollStartHour = InpUseGmtRollover ? InpRolloverUtcStartHour : InpRolloverStartHour;
+   int rollEndHour   = InpUseGmtRollover ? InpRolloverUtcEndHour   : InpRolloverEndHour;
+   g_spreadFilter.SetRolloverWindow(rollStartHour, InpRolloverStartMin, rollEndHour, InpRolloverEndMin);
    g_spreadFilter.SetWeekendGuard(InpFlattenBeforeWeekend, InpFridayCloseHour, 23);
 
    g_newsFilter.SetEnabled(InpUseNewsFilter);
@@ -429,7 +433,7 @@ void OnTick()
 
    // 7. Dynamic Risk Sizing & Resilient Order Execution
    bool isBuy = (setup.direction == SIGNAL_BUY);
-   double lots = g_riskManager.CalculateLotSize(_Symbol, setup.entryPrice, setup.stopLoss, InpRiskPercent);
+   double lots = g_riskManager.CalculateLotSize(_Symbol, setup.entryPrice, setup.stopLoss, InpRiskPercent, isBuy);
    if(lots <= 0.0)
       return;
 

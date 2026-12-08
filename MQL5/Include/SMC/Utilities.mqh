@@ -137,6 +137,24 @@ public:
    }
 
    //+------------------------------------------------------------------+
+   //| Returns decimal precision derived from broker volume step        |
+   //+------------------------------------------------------------------+
+   static int VolumeDigits(const double stepLot)
+   {
+      if(stepLot <= 0.0 || stepLot >= 1.0)
+         return 0;
+
+      int digits = 0;
+      double scaled = stepLot;
+      while(digits < 8 && MathAbs(scaled - MathRound(scaled)) > 1e-7)
+      {
+         scaled *= 10.0;
+         digits++;
+      }
+      return digits;
+   }
+
+   //+------------------------------------------------------------------+
    //| Reads ATR from a persistent handle with MqlRates TR fallback     |
    //+------------------------------------------------------------------+
    static double ReadATRFromHandle(const int handle, const MqlRates &rates[], const int copied, const int period = 14)
@@ -152,6 +170,76 @@ public:
          }
       }
       return CalculateATRFromRates(rates, copied, period);
+   }
+
+   //+------------------------------------------------------------------+
+   //| Fills series-indexed per-bar historical ATR array (O(N) fallback)|
+   //+------------------------------------------------------------------+
+   static void FillATRSeries(const int handle,
+                             const MqlRates &rates[],
+                             const int copied,
+                             const int period,
+                             double &outAtr[])
+   {
+      if(copied <= 0)
+      {
+         ArrayResize(outAtr, 0);
+         return;
+      }
+
+      ArrayResize(outAtr, copied);
+      ArraySetAsSeries(outAtr, true);
+      ArrayInitialize(outAtr, 0.0);
+
+      int effectivePeriod = MathMax(1, period);
+
+      if(handle != INVALID_HANDLE)
+      {
+         int calcBars = BarsCalculated(handle);
+         int toCopy = MathMin(copied, calcBars);
+         if(toCopy > 0)
+         {
+            double buf[];
+            ArraySetAsSeries(buf, true);
+            int got = CopyBuffer(handle, 0, 0, toCopy, buf);
+            for(int i = 0; i < got && i < copied; i++)
+            {
+               if(buf[i] > 0.0 && buf[i] != EMPTY_VALUE && MathIsValidNumber(buf[i]))
+                  outAtr[i] = buf[i];
+            }
+         }
+      }
+
+      // Causal O(N) True Range SMA fallback for any missing/invalid historical bars
+      double tr[];
+      ArrayResize(tr, copied);
+      ArraySetAsSeries(tr, true);
+
+      double rollingSum = 0.0;
+      for(int i = copied - 1; i >= 0; i--)
+      {
+         double hl = rates[i].high - rates[i].low;
+         double barTr = hl;
+         if(i < copied - 1)
+         {
+            double prevClose = rates[i + 1].close;
+            double hc = MathAbs(rates[i].high - prevClose);
+            double lc = MathAbs(rates[i].low  - prevClose);
+            barTr = MathMax(hl, MathMax(hc, lc));
+         }
+         tr[i] = barTr;
+         rollingSum += barTr;
+
+         int countFromOldest = copied - i;
+         if(countFromOldest > effectivePeriod)
+            rollingSum -= tr[i + effectivePeriod];
+
+         if(outAtr[i] <= 0.0)
+         {
+            int denom = MathMin(effectivePeriod, countFromOldest);
+            outAtr[i] = (denom > 0) ? (rollingSum / denom) : barTr;
+         }
+      }
    }
 
    //+------------------------------------------------------------------+

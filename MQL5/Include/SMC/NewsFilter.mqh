@@ -23,6 +23,37 @@ private:
    int                  m_pauseAfterMinutes;
    bool                 m_highImpactOnly;
 
+   void ResolveCurrencies(const string symbol, string &outBase, string &outQuote) const
+   {
+      outBase  = SymbolInfoString(symbol, SYMBOL_CURRENCY_BASE);
+      outQuote = SymbolInfoString(symbol, SYMBOL_CURRENCY_PROFIT);
+
+      if(outBase == "" && StringLen(symbol) >= 6)
+         outBase = StringSubstr(symbol, 0, 3);
+      if(outQuote == "" && StringLen(symbol) >= 6)
+         outQuote = StringSubstr(symbol, 3, 3);
+
+      // Map precious metals and US index proxies to USD macroeconomic events
+      if(outBase == "XAU" || outBase == "XAG" || outBase == "XPT" || outBase == "XPD" ||
+         StringFind(symbol, "GOLD") >= 0 || StringFind(symbol, "SILVER") >= 0)
+      {
+         outBase = "USD";
+      }
+      if(StringFind(symbol, "US30") >= 0 || StringFind(symbol, "US500") >= 0 ||
+         StringFind(symbol, "NAS100") >= 0 || StringFind(symbol, "SPX") >= 0)
+      {
+         outBase  = "USD";
+         outQuote = "USD";
+      }
+   }
+
+   bool IsRelevantCurrency(const string countryCurrency, const string baseCurr, const string quoteCurr) const
+   {
+      if(countryCurrency == "")
+         return false;
+      return (countryCurrency == baseCurr || countryCurrency == quoteCurr);
+   }
+
 public:
    // Default Constructor
    CNewsFilter() :
@@ -67,8 +98,9 @@ public:
       datetime fromTime = now - (m_pauseAfterMinutes * 60);
       datetime toTime   = now + (m_pauseBeforeMinutes * 60);
 
-      string baseCurr  = StringSubstr(symbol, 0, 3);
-      string quoteCurr = StringSubstr(symbol, 3, 3);
+      string baseCurr  = "";
+      string quoteCurr = "";
+      ResolveCurrencies(symbol, baseCurr, quoteCurr);
 
       MqlCalendarValue values[];
       int count = CalendarValueHistory(values, fromTime, toTime);
@@ -83,7 +115,7 @@ public:
                MqlCalendarCountry country;
                if(CalendarCountryById(event.country_id, country))
                {
-                  if(country.currency == baseCurr || country.currency == quoteCurr)
+                  if(IsRelevantCurrency(country.currency, baseCurr, quoteCurr))
                   {
                      if(!m_highImpactOnly || event.importance >= CALENDAR_IMPORTANCE_HIGH)
                      {
@@ -109,6 +141,10 @@ public:
       datetime now = TimeCurrent();
       datetime toTime = now + (m_pauseBeforeMinutes * 60);
 
+      string baseCurr  = "";
+      string quoteCurr = "";
+      ResolveCurrencies(symbol, baseCurr, quoteCurr);
+
       MqlCalendarValue values[];
       int count = CalendarValueHistory(values, now, toTime);
 
@@ -119,7 +155,10 @@ public:
             MqlCalendarEvent event;
             if(CalendarEventById(values[i].event_id, event))
             {
-               if(event.importance >= CALENDAR_IMPORTANCE_HIGH)
+               MqlCalendarCountry country;
+               if(CalendarCountryById(event.country_id, country) &&
+                  IsRelevantCurrency(country.currency, baseCurr, quoteCurr) &&
+                  event.importance >= CALENDAR_IMPORTANCE_HIGH)
                {
                   outEventName = event.name;
                   outEventTime = values[i].time;

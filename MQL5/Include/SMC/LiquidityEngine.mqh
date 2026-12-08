@@ -22,17 +22,21 @@ private:
    string               m_symbol;
    ENUM_TIMEFRAMES      m_timeframe;
    double               m_eqlTolerancePips;
+   double               m_eqlToleranceAtr;
+   int                  m_atrHandle;
    SLiquiditySweep      m_latestSweep;
    bool                 m_hasActiveSweep;
 
+public:
    // Evaluates whether a candle wicked past a liquidity level and closed strictly inside
-   bool IsWickSweep(const MqlRates &bar, const double level, const bool isHighLevel) const
+   static bool IsWickSweep(const MqlRates &bar, const double level, const bool isHighLevel)
    {
       if(isHighLevel)
          return (bar.high > level && bar.close < level && bar.open < level);
       return (bar.low < level && bar.close > level && bar.open > level);
    }
 
+private:
    // Checks if any closed bar strictly between levelTime and sweepBarIdx already closed beyond the level
    bool WasLevelBrokenPrior(const MqlRates &rates[],
                             const int copied,
@@ -59,11 +63,12 @@ private:
                           const MqlRates &rates[],
                           const int copied,
                           const ENUM_SWING_TYPE swingType,
-                          const double tolerancePrice,
+                          const double pipTolerancePrice,
+                          const double fallbackAtr,
                           const int recentSweepWindow)
    {
       int totalSwings = marketData.TotalSwings();
-      if(totalSwings < 2 || tolerancePrice <= 0.0)
+      if(totalSwings < 2 || (pipTolerancePrice <= 0.0 && fallbackAtr <= 0.0))
          return;
 
       // Collect indices of confirmed swings matching swingType
@@ -97,6 +102,13 @@ private:
          CSwingPoint* anchor = marketData.GetSwing(swingIndices[a]);
          if(CheckPointer(anchor) == POINTER_INVALID)
             continue;
+
+         double anchorAtr = (anchor.AtrAtFormation() > 0.0) ? anchor.AtrAtFormation() : fallbackAtr;
+         double tolerancePrice = (anchorAtr > 0.0 && m_eqlToleranceAtr > 0.0)
+                                 ? (anchorAtr * m_eqlToleranceAtr)
+                                 : pipTolerancePrice;
+         if(tolerancePrice <= 0.0)
+            tolerancePrice = pipTolerancePrice;
 
          double sumPrice   = anchor.Price();
          double upperPrice = anchor.Price();
@@ -174,6 +186,8 @@ public:
       m_symbol(_Symbol),
       m_timeframe(PERIOD_CURRENT),
       m_eqlTolerancePips(3.0),
+      m_eqlToleranceAtr(0.20),
+      m_atrHandle(INVALID_HANDLE),
       m_hasActiveSweep(false)
    {
    }
@@ -182,12 +196,24 @@ public:
       m_symbol(symbol),
       m_timeframe(timeframe),
       m_eqlTolerancePips(tolerancePips),
+      m_eqlToleranceAtr(0.20),
+      m_atrHandle(INVALID_HANDLE),
       m_hasActiveSweep(false)
    {
    }
 
    ~CLiquidityEngine()
    {
+      Release();
+   }
+
+   void Release()
+   {
+      if(m_atrHandle != INVALID_HANDLE)
+      {
+         IndicatorRelease(m_atrHandle);
+         m_atrHandle = INVALID_HANDLE;
+      }
    }
 
    // Explicitly binds engine to target symbol and timeframe
@@ -196,13 +222,16 @@ public:
       if(symbol != "")
          m_symbol = symbol;
       m_timeframe = timeframe;
+      Release();
+      m_atrHandle = iATR(m_symbol, m_timeframe, InpATRPeriod);
    }
 
-   void SetEqualTolerancePips(const double pips) { m_eqlTolerancePips = MathMax(0.1, pips); }
-   ENUM_TIMEFRAMES GetTimeframe() const          { return m_timeframe; }
+   void SetEqualTolerancePips(const double pips)   { m_eqlTolerancePips = MathMax(0.1, pips); }
+   void SetEqualToleranceAtr(const double atrMult) { m_eqlToleranceAtr = MathMax(0.05, atrMult); }
+   ENUM_TIMEFRAMES GetTimeframe() const            { return m_timeframe; }
 
-   bool HasActiveSweep() const                   { return m_hasActiveSweep; }
-   SLiquiditySweep GetLatestSweep() const        { return m_latestSweep; }
+   bool HasActiveSweep() const                     { return m_hasActiveSweep; }
+   SLiquiditySweep GetLatestSweep() const          { return m_latestSweep; }
 
    //+------------------------------------------------------------------+
    //| Detects Equal Highs (EQH) and Equal Lows (EQL) liquidity pools   |
@@ -220,14 +249,18 @@ public:
       if(copied < 10)
          return false;
 
+      if(m_atrHandle == INVALID_HANDLE)
+         m_atrHandle = iATR(m_symbol, m_timeframe, InpATRPeriod);
+      double fallbackAtr = CUtilities::ReadATRFromHandle(m_atrHandle, rates, copied, InpATRPeriod);
+
       double pipSize = CUtilities::GetPipSize(m_symbol);
       if(pipSize <= 0.0)
          pipSize = 0.0001;
 
-      double tolerancePrice = pipSize * m_eqlTolerancePips;
+      double pipTolerancePrice = pipSize * m_eqlTolerancePips;
 
-      DetectEqualSwings(marketData, rates, copied, SWING_HIGH, tolerancePrice, recentSweepWindow);
-      DetectEqualSwings(marketData, rates, copied, SWING_LOW,  tolerancePrice, recentSweepWindow);
+      DetectEqualSwings(marketData, rates, copied, SWING_HIGH, pipTolerancePrice, fallbackAtr, recentSweepWindow);
+      DetectEqualSwings(marketData, rates, copied, SWING_LOW,  pipTolerancePrice, fallbackAtr, recentSweepWindow);
 
       return (marketData.TotalLiquidityPools() > 0);
    }

@@ -175,14 +175,9 @@ public:
          return false;
 
       double atrValues[];
-      ArraySetAsSeries(atrValues, true);
       if(m_atrHandle == INVALID_HANDLE)
          Init(m_symbol, m_timeframe);
-
-      bool hasAtr = (m_atrHandle != INVALID_HANDLE &&
-                     BarsCalculated(m_atrHandle) > (m_rightBars + 1) &&
-                     CopyBuffer(m_atrHandle, 0, 0, copied, atrValues) > 0);
-      double fallbackAtr = CUtilities::CalculateATRFromRates(rates, copied, m_atrPeriod);
+      CUtilities::FillATRSeries(m_atrHandle, rates, copied, m_atrPeriod, atrValues);
 
       marketData.ClearSwings();
 
@@ -195,9 +190,7 @@ public:
 
       for(int i = startBar; i >= endBar; i--)
       {
-         double currentAtr = fallbackAtr;
-         if(hasAtr && atrValues[i] > 0.0 && atrValues[i] != EMPTY_VALUE && MathIsValidNumber(atrValues[i]))
-            currentAtr = atrValues[i];
+         double currentAtr = atrValues[i];
          if(currentAtr <= 0.0)
             currentAtr = rates[i].high - rates[i].low;
 

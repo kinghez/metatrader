@@ -34,6 +34,14 @@ NUMERIC_MODEL_FEATURES = [
     "Session_Code",
     "Setup_Direction",
     "HTF_Setup_Aligned",
+    "Setup_Score",
+    "Risk_Reward",
+    "SL_ATR_Dist",
+    "Has_HTF_POI",
+    "Has_CHoCH",
+    "Hour_UTC",
+    "Range_ATR",
+    "Close_Pos",
 ]
 
 REQUIRED_EXPORT_COLUMNS = [
@@ -81,7 +89,7 @@ def preprocess_features(df: pd.DataFrame) -> Tuple[pd.DataFrame, pd.Series | Non
     if "Epoch" in work.columns:
         work = work.sort_values("Epoch").reset_index(drop=True)
 
-    # Ensure extended columns exist gracefully when validating minimal CSVs
+    # Ensure extended columns exist gracefully when validating minimal or legacy CSVs
     defaults = {
         "Trigger_Bias": 0,
         "In_FVG": 0,
@@ -90,6 +98,11 @@ def preprocess_features(df: pd.DataFrame) -> Tuple[pd.DataFrame, pd.Series | Non
         "Upper_Wick_Ratio": 0.2,
         "Lower_Wick_Ratio": 0.2,
         "Setup_Direction": 1,
+        "Setup_Score": 70,
+        "Risk_Reward": 2.0,
+        "SL_ATR_Dist": 1.5,
+        "Has_HTF_POI": 0,
+        "Has_CHoCH": 0,
     }
     for col, val in defaults.items():
         if col not in work.columns:
@@ -101,6 +114,24 @@ def preprocess_features(df: pd.DataFrame) -> Tuple[pd.DataFrame, pd.Series | Non
     work["HTF_Setup_Aligned"] = (
         (work["HTF_Bias"] != 0) & (work["HTF_Bias"] == work["Setup_Direction"])
     ).astype(int)
+
+    if "Epoch" in work.columns:
+        work["Hour_UTC"] = pd.to_datetime(work["Epoch"], unit="s", utc=True).dt.hour.astype(float)
+    else:
+        work["Hour_UTC"] = 12.0
+
+    if {"High", "Low", "Close", "ATR"}.issubset(work.columns):
+        bar_range = (work["High"] - work["Low"]).astype(float)
+        atr_safe = work["ATR"].replace(0.0, np.nan).astype(float)
+        work["Range_ATR"] = (bar_range / atr_safe).fillna(1.0).clip(0.0, 10.0)
+        work["Close_Pos"] = (
+            ((work["Close"] - work["Low"]) / bar_range.replace(0.0, np.nan))
+            .fillna(0.5)
+            .clip(0.0, 1.0)
+        )
+    else:
+        work["Range_ATR"] = 1.0
+        work["Close_Pos"] = 0.5
 
     x = work[NUMERIC_MODEL_FEATURES].astype(float)
     y = work[TARGET_COLUMN].astype(int) if TARGET_COLUMN in work.columns else None

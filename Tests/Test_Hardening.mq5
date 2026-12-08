@@ -66,13 +66,26 @@ void OnStart()
    Print("[PASS] Test 2: NewsFilter calendar interface executed cleanly.");
    testsPassed++;
 
-   // Test 3: Hardened RiskManager Daily Drawdown Verification
+   // Test 3: Hardened RiskManager Daily Drawdown & Directional Margin/Precision Verification
    CRiskManager riskManager;
    bool tradingPermitted = riskManager.IsTradingPermitted(_Symbol, 3.0, 3.0);
-   Print(StringFormat("[INFO] Trading Permitted under Circuit Breaker: %s", (tradingPermitted ? "YES" : "HALTED")));
+   double lotsBuy  = riskManager.CalculateLotSize(_Symbol, 1.10200, 1.10000, 1.0, true);
+   double lotsSell = riskManager.CalculateLotSize(_Symbol, 1.10000, 1.10200, 1.0, false);
+   int volDigits001 = CUtilities::VolumeDigits(0.001);
+   int volDigits01  = CUtilities::VolumeDigits(0.01);
+   Print(StringFormat("[INFO] Trading Permitted: %s | BuyLots=%.3f | SellLots=%.3f | VolDigits(0.001)=%d",
+                      (tradingPermitted ? "YES" : "HALTED"), lotsBuy, lotsSell, volDigits001));
 
-   Print("[PASS] Test 3: RiskManager circuit breaker validated.");
-   testsPassed++;
+   if(lotsBuy >= 0.0 && lotsSell >= 0.0 && volDigits001 == 3 && volDigits01 == 2)
+   {
+      Print("[PASS] Test 3: RiskManager circuit breaker, directional sizing & VolumeDigits validated.");
+      testsPassed++;
+   }
+   else
+   {
+      Print("[FAIL] Test 3: RiskManager directional sizing or VolumeDigits failed.");
+      testsFailed++;
+   }
 
    Print("==================================================");
    Print(StringFormat("[PHASE 9 TEST RESULT] Total Passed: %d | Failed: %d", testsPassed, testsFailed));

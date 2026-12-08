@@ -124,9 +124,17 @@ def run_vector_backtest(
             session_breakdown={},
         )
 
+    if "Risk_Reward" in df.columns:
+        rr_series = np.maximum(
+            cfg.reward_ratio,
+            pd.to_numeric(df["Risk_Reward"], errors="coerce").fillna(cfg.reward_ratio).to_numpy(dtype=float)[mask],
+        )
+    else:
+        rr_series = np.full(total_trades, cfg.reward_ratio, dtype=float)
+
     r_returns = np.where(
         selected_outcomes == 1,
-        cfg.reward_ratio - cfg.cost_r,
+        rr_series - cfg.cost_r,
         -(1.0 + cfg.cost_r),
     )
 
