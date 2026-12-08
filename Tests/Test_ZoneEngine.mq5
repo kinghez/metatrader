@@ -32,13 +32,23 @@ void OnStart()
    CZoneEngine zoneEngine(_Symbol, _Period, 1.0, 0.5, 20);
 
    datetime now = TimeCurrent();
+   double refPrice = SymbolInfoDouble(_Symbol, SYMBOL_BID);
+   if(refPrice <= 0.0) refPrice = 1.10000;
+   double step = CUtilities::GetPipSize(_Symbol);
+   if(step <= 0.0) step = 0.0001;
 
-   // Seed Swings into MarketData:
-   // High 1 (1.1050), Low 1 (1.0950), High 2 (1.1055 - close to High 1, should cluster!), Low 2 (1.0960)
-   CSwingPoint* h1 = new CSwingPoint(now - 3600*10, 1.10500, 10, SWING_HIGH, 0.0015); h1.SetConfirmed(true); marketData.AddSwing(h1);
-   CSwingPoint* l1 = new CSwingPoint(now - 3600*8,  1.09500, 8,  SWING_LOW,  0.0015); l1.SetConfirmed(true); marketData.AddSwing(l1);
-   CSwingPoint* h2 = new CSwingPoint(now - 3600*6,  1.10550, 6,  SWING_HIGH, 0.0015); h2.SetConfirmed(true); marketData.AddSwing(h2);
-   CSwingPoint* l2 = new CSwingPoint(now - 3600*4,  1.09600, 4,  SWING_LOW,  0.0015); l2.SetConfirmed(true); marketData.AddSwing(l2);
+   // Anchor synthetic unmitigated supply above current price and demand below current price
+   // High 1 & High 2 are 5 pips apart (< 1.0*ATR) -> should cluster into 1 Supply zone;
+   // Low 1 & Low 2 remain well below current market so recent bars do not mitigate them.
+   double high1 = refPrice + (500.0 * step);
+   double high2 = high1 + (5.0 * step);
+   double low1  = refPrice - (500.0 * step);
+   double low2  = low1 + (100.0 * step);
+
+   CSwingPoint* h1 = new CSwingPoint(now - 3600*10, high1, 10, SWING_HIGH, 15.0 * step); h1.SetConfirmed(true); marketData.AddSwing(h1);
+   CSwingPoint* l1 = new CSwingPoint(now - 3600*8,  low1,  8,  SWING_LOW,  15.0 * step); l1.SetConfirmed(true); marketData.AddSwing(l1);
+   CSwingPoint* h2 = new CSwingPoint(now - 3600*6,  high2, 6,  SWING_HIGH, 15.0 * step); h2.SetConfirmed(true); marketData.AddSwing(h2);
+   CSwingPoint* l2 = new CSwingPoint(now - 3600*4,  low2,  4,  SWING_LOW,  15.0 * step); l2.SetConfirmed(true); marketData.AddSwing(l2);
 
    // Test 1: Zone Building
    bool built = zoneEngine.BuildZones(marketData, 200);
@@ -77,9 +87,9 @@ void OnStart()
       testsFailed++;
    }
 
-   // Test 3: Nearest Zone Query
+   // Test 3: Nearest Zone Query & Zone Tap Detection
    SZone nearestDemand;
-   bool foundDemand = zoneEngine.GetNearestZone(marketData, 1.09800, ZONE_DEMAND, nearestDemand);
+   bool foundDemand = zoneEngine.GetNearestZone(marketData, low1 + (300.0 * step), ZONE_DEMAND, nearestDemand);
 
    if(foundDemand && nearestDemand.type == ZONE_DEMAND && nearestDemand.strengthScore >= 20)
    {
@@ -90,6 +100,20 @@ void OnStart()
    else
    {
       Print("[FAIL] Test 3: Failed to query nearest demand zone.");
+      testsFailed++;
+   }
+
+   SZone tappedZone;
+   bool insideHit  = foundDemand && zoneEngine.IsPriceInZone(marketData, nearestDemand.meanPrice, ZONE_DEMAND, tappedZone);
+   bool outsideHit = zoneEngine.IsPriceInZone(marketData, 999.0, ZONE_NONE, tappedZone);
+   if(insideHit && !outsideHit)
+   {
+      Print("[PASS] Test 4: IsPriceInZone() accurately detects active zone taps and rejects out-of-range prices.");
+      testsPassed++;
+   }
+   else
+   {
+      Print("[FAIL] Test 4: IsPriceInZone() validation failed.");
       testsFailed++;
    }
 

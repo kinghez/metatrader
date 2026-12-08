@@ -102,11 +102,56 @@ public:
       double atrValues[];
       ArraySetAsSeries(atrValues, true);
       double result = 0.0;
-      if(CopyBuffer(handle, 0, shift, 1, atrValues) > 0)
-         result = atrValues[0];
+      if(BarsCalculated(handle) > shift && CopyBuffer(handle, 0, shift, 1, atrValues) > 0)
+      {
+         if(atrValues[0] > 0.0 && atrValues[0] != EMPTY_VALUE && MathIsValidNumber(atrValues[0]))
+            result = atrValues[0];
+      }
 
       IndicatorRelease(handle);
       return result;
+   }
+
+   //+------------------------------------------------------------------+
+   //| Computes fallback ATR directly from a series-indexed rates array |
+   //+------------------------------------------------------------------+
+   static double CalculateATRFromRates(const MqlRates &rates[], const int copied, const int period = 14)
+   {
+      if(copied < 3 || period <= 0)
+         return 0.0;
+
+      int maxBar = MathMin(period, copied - 2);
+      double trSum = 0.0;
+      int samples = 0;
+
+      for(int i = 1; i <= maxBar; i++)
+      {
+         double hl = rates[i].high - rates[i].low;
+         double hc = MathAbs(rates[i].high - rates[i + 1].close);
+         double lc = MathAbs(rates[i].low  - rates[i + 1].close);
+         trSum += MathMax(hl, MathMax(hc, lc));
+         samples++;
+      }
+
+      return (samples > 0) ? (trSum / samples) : 0.0;
+   }
+
+   //+------------------------------------------------------------------+
+   //| Reads ATR from a persistent handle with MqlRates TR fallback     |
+   //+------------------------------------------------------------------+
+   static double ReadATRFromHandle(const int handle, const MqlRates &rates[], const int copied, const int period = 14)
+   {
+      if(handle != INVALID_HANDLE && BarsCalculated(handle) > 1)
+      {
+         double atrBuf[];
+         ArraySetAsSeries(atrBuf, true);
+         if(CopyBuffer(handle, 0, 1, 1, atrBuf) > 0 &&
+            atrBuf[0] > 0.0 && atrBuf[0] != EMPTY_VALUE && MathIsValidNumber(atrBuf[0]))
+         {
+            return atrBuf[0];
+         }
+      }
+      return CalculateATRFromRates(rates, copied, period);
    }
 
    //+------------------------------------------------------------------+

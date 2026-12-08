@@ -23,9 +23,10 @@
 #include <SMC/RiskManager.mqh>
 #include <SMC/SpreadFilter.mqh>
 #include <SMC/NewsFilter.mqh>
+#include <SMC/AlertManager.mqh>
 
 //--- EA Specific Inputs
-input group "=== 5. Expert Advisor Execution Parameters ==="
+input group "=== 6. Expert Advisor Execution Parameters ==="
 input ulong  InpMagicNumber            = 100101;     // Expert Advisor Magic Number
 input string InpTradeComment           = "IMSF_PROD";// Order Comment
 input bool   InpEnableVisuals          = true;       // Enable Visual Objects (Set false for Strategy Tester)
@@ -33,7 +34,7 @@ input int    InpMaxOpenPositions       = 1;          // Maximum Concurrent Open 
 input bool   InpRequireMTFConfluence   = true;       // Require 3-Tier MTF Alignment (Macro + Setup + Trigger)
 input int    InpMinConfluenceScore     = 65;         // Minimum Confluence Score to Execute (0 - 100)
 
-input group "=== 6. Production Hardening & Overnight Guards ==="
+input group "=== 7. Production Hardening & Overnight Guards ==="
 input bool   InpUseNewsFilter          = true;       // Pause Trading During High-Impact News
 input int    InpNewsPauseMinutes       = 30;         // News Blackout Buffer (Minutes Before/After)
 input bool   InpEnableBreakEven        = true;       // Automatically Move Stop Loss to Break-Even
@@ -49,9 +50,43 @@ CDashboard        g_dashboard;
 CRiskManager      g_riskManager;
 CSpreadFilter     g_spreadFilter;
 CNewsFilter       g_newsFilter;
+CAlertManager     g_alertManager;
 
 datetime          g_lastBarTime = 0;
 datetime          g_lastTradedSwingTime = 0;
+
+//+------------------------------------------------------------------+
+//| Helper: Renders chart overlays & HUD when visuals are enabled    |
+//+------------------------------------------------------------------+
+void RenderEAVisuals(CMarketData &triggerData)
+{
+   if(!InpEnableVisuals)
+      return;
+
+   g_objectManager.ClearAnalysisObjects();
+   g_objectManager.RenderAllZones(triggerData);
+   g_objectManager.RenderAllOrderBlocks(triggerData);
+   g_objectManager.RenderAllFVGs(triggerData);
+   g_objectManager.RenderAllLiquidityPools(triggerData);
+   g_objectManager.RenderAllSweeps(triggerData);
+   g_objectManager.RenderAllSwings(triggerData);
+
+   if(InpShowDashboard)
+   {
+      g_dashboard.UpdateFromEngines(_Symbol, _Period, g_mtfManager, triggerData,
+                                    &g_riskManager, &g_spreadFilter, &g_newsFilter,
+                                    CountOpenPositions());
+   }
+   else
+   {
+      g_objectManager.DrawTrendBiasHUD(g_mtfManager.GetConfluenceBias(),
+                                       g_mtfManager.GetConfluenceSummary(),
+                                       triggerData.TotalSwings(),
+                                       triggerData.TotalZones(),
+                                       triggerData.TotalOrderBlocks(),
+                                       triggerData.TotalFVGs());
+   }
+}
 
 //+------------------------------------------------------------------+
 //| Expert initialization function                                   |
@@ -68,13 +103,21 @@ int OnInit()
    g_objectManager.SetPrefix(InpObjectNamePrefix);
    g_objectManager.SetEnabled(InpEnableVisuals);
    if(InpEnableVisuals)
+   {
       g_objectManager.DeleteAllObjects();
+      if(InpShowDashboard)
+      {
+         g_dashboard.Init(0, InpObjectNamePrefix + "DASH_", InpDashboardCorner, InpDashboardX, InpDashboardY, InpDashboardStartCollapsed);
+         g_dashboard.DeleteAllObjects();
+      }
+   }
 
-   // Configure Production Safeguards
+   // Configure Production Safeguards & Alerts
    g_spreadFilter.SetMaxSpreadPips(InpMaxSpreadPips);
    g_spreadFilter.SetRolloverFilter(InpRolloverFilter);
    g_newsFilter.SetEnabled(InpUseNewsFilter);
    g_newsFilter.SetPauseWindow(InpNewsPauseMinutes, InpNewsPauseMinutes);
+   g_alertManager.ConfigureFromSettings();
 
    if(!g_mtfManager.Init(_Symbol))
    {
@@ -86,30 +129,10 @@ int OnInit()
    g_mtfManager.SyncAllTiers(400);
 
    CMarketData* triggerData = g_mtfManager.GetTriggerData();
+   if(triggerData != NULL)
+      RenderEAVisuals(*triggerData);
 
-   if(InpEnableVisuals && triggerData != NULL)
-   {
-      g_objectManager.RenderAllZones(*triggerData);
-      g_objectManager.RenderAllOrderBlocks(*triggerData);
-      g_objectManager.RenderAllFVGs(*triggerData);
-      g_objectManager.RenderAllSwings(*triggerData);
-
-      if(InpShowDashboard)
-      {
-         g_dashboard.Init(0, InpObjectNamePrefix + "DASH_", InpDashboardCorner, InpDashboardX, InpDashboardY, InpDashboardStartCollapsed);
-         g_dashboard.DeleteAllObjects();
-         g_dashboard.UpdateFromEngines(_Symbol, _Period, g_mtfManager, *triggerData, &g_riskManager, &g_spreadFilter, &g_newsFilter, CountOpenPositions());
-      }
-      else
-      {
-         g_objectManager.DrawTrendBiasHUD(g_mtfManager.GetConfluenceBias(),
-                                         g_mtfManager.GetConfluenceSummary(),
-                                         triggerData.TotalSwings(),
-                                         triggerData.TotalZones(),
-                                         triggerData.TotalOrderBlocks(),
-                                         triggerData.TotalFVGs());
-      }
-   }
+   g_alertManager.EvaluateMTFEvents(_Symbol, g_mtfManager, true);
 
    Print(StringFormat("[IMSF EA] Production Hardened EA Ready. Confluence: %s", g_mtfManager.GetConfluenceSummary()));
    return(INIT_SUCCEEDED);
@@ -172,28 +195,9 @@ void OnTick()
    if(triggerData == NULL)
       return;
 
-   // 4. Update Visuals if enabled
-   if(InpEnableVisuals)
-   {
-      g_objectManager.RenderAllZones(*triggerData);
-      g_objectManager.RenderAllOrderBlocks(*triggerData);
-      g_objectManager.RenderAllFVGs(*triggerData);
-      g_objectManager.RenderAllSwings(*triggerData);
-
-      if(InpShowDashboard)
-      {
-         g_dashboard.UpdateFromEngines(_Symbol, _Period, g_mtfManager, *triggerData, &g_riskManager, &g_spreadFilter, &g_newsFilter, CountOpenPositions());
-      }
-      else
-      {
-         g_objectManager.DrawTrendBiasHUD(g_mtfManager.GetConfluenceBias(),
-                                         g_mtfManager.GetConfluenceSummary(),
-                                         triggerData.TotalSwings(),
-                                         triggerData.TotalZones(),
-                                         triggerData.TotalOrderBlocks(),
-                                         triggerData.TotalFVGs());
-      }
-   }
+   // 4. Update Visuals & Evaluate Institutional Alerts
+   RenderEAVisuals(*triggerData);
+   g_alertManager.EvaluateMTFEvents(_Symbol, g_mtfManager, false);
 
    // 5. Production Hardening Safeguards:
    // Daily Drawdown Circuit Breaker

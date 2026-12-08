@@ -24,8 +24,11 @@ private:
    double               m_epsilon;
    ENUM_TREND_BIAS      m_currentBias;
    ENUM_TREND_BIAS      m_previousBias;
+   ENUM_TREND_BIAS      m_lastDirectionalBias;
    bool                 m_hasBullishReversal;
    bool                 m_hasBearishReversal;
+   ENUM_TREND_BIAS      m_lastChochDirection;
+   datetime             m_lastChochTime;
 
 public:
    // Default Constructor
@@ -34,8 +37,11 @@ public:
       m_timeframe(PERIOD_CURRENT),
       m_currentBias(BIAS_NEUTRAL),
       m_previousBias(BIAS_NEUTRAL),
+      m_lastDirectionalBias(BIAS_NEUTRAL),
       m_hasBullishReversal(false),
-      m_hasBearishReversal(false)
+      m_hasBearishReversal(false),
+      m_lastChochDirection(BIAS_NEUTRAL),
+      m_lastChochTime(0)
    {
       double point = SymbolInfoDouble(m_symbol, SYMBOL_POINT);
       m_epsilon = (point > 0.0) ? (point * 0.5) : 0.00001;
@@ -47,8 +53,11 @@ public:
       m_timeframe(timeframe),
       m_currentBias(BIAS_NEUTRAL),
       m_previousBias(BIAS_NEUTRAL),
+      m_lastDirectionalBias(BIAS_NEUTRAL),
       m_hasBullishReversal(false),
-      m_hasBearishReversal(false)
+      m_hasBearishReversal(false),
+      m_lastChochDirection(BIAS_NEUTRAL),
+      m_lastChochTime(0)
    {
       double point = SymbolInfoDouble(m_symbol, SYMBOL_POINT);
       m_epsilon = (point > 0.0) ? (point * 0.5) : 0.00001;
@@ -57,6 +66,16 @@ public:
    // Destructor
    ~CMarketStructure()
    {
+   }
+
+   // Explicitly binds analyzer to symbol and timeframe and updates price epsilon
+   void Init(const string symbol, const ENUM_TIMEFRAMES timeframe)
+   {
+      if(symbol != "")
+         m_symbol = symbol;
+      m_timeframe = timeframe;
+      double point = SymbolInfoDouble(m_symbol, SYMBOL_POINT);
+      m_epsilon = (point > 0.0) ? (point * 0.5) : 0.00001;
    }
 
    //+------------------------------------------------------------------+
@@ -150,11 +169,25 @@ public:
             newBias = BIAS_NEUTRAL;
       }
 
-      // Detect Structural Shift / Reversal Events
-      if(m_currentBias == BIAS_BEARISH && newBias == BIAS_BULLISH)
+      // Detect Structural Shift / CHoCH Reversal Events (supports direct and two-step regime flips)
+      CSwingPoint* latestConfirmed = marketData.GetLatestSwing();
+      datetime latestSwingTime = (latestConfirmed != NULL) ? latestConfirmed.Time() : 0;
+
+      if(m_lastDirectionalBias == BIAS_BEARISH && newBias == BIAS_BULLISH)
+      {
          m_hasBullishReversal = true;
-      else if(m_currentBias == BIAS_BULLISH && newBias == BIAS_BEARISH)
+         m_lastChochDirection = BIAS_BULLISH;
+         m_lastChochTime      = latestSwingTime;
+      }
+      else if(m_lastDirectionalBias == BIAS_BULLISH && newBias == BIAS_BEARISH)
+      {
          m_hasBearishReversal = true;
+         m_lastChochDirection = BIAS_BEARISH;
+         m_lastChochTime      = latestSwingTime;
+      }
+
+      if(newBias == BIAS_BULLISH || newBias == BIAS_BEARISH)
+         m_lastDirectionalBias = newBias;
 
       m_previousBias = m_currentBias;
       m_currentBias  = newBias;
@@ -173,6 +206,9 @@ public:
    bool IsNeutral() const                       { return (m_currentBias == BIAS_NEUTRAL); }
    bool HasBullishReversal() const              { return m_hasBullishReversal; }
    bool HasBearishReversal() const              { return m_hasBearishReversal; }
+   bool HasConfirmedCHoCH() const               { return (m_hasBullishReversal || m_hasBearishReversal); }
+   ENUM_TREND_BIAS LastChochDirection() const   { return m_lastChochDirection; }
+   datetime        LastChochTime() const        { return m_lastChochTime; }
 
    string BiasToString() const
    {

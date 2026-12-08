@@ -25,6 +25,150 @@ private:
    SLiquiditySweep      m_latestSweep;
    bool                 m_hasActiveSweep;
 
+   // Evaluates whether a candle wicked past a liquidity level and closed strictly inside
+   bool IsWickSweep(const MqlRates &bar, const double level, const bool isHighLevel) const
+   {
+      if(isHighLevel)
+         return (bar.high > level && bar.close < level && bar.open < level);
+      return (bar.low < level && bar.close > level && bar.open > level);
+   }
+
+   // Checks if any closed bar strictly between levelTime and sweepBarIdx already closed beyond the level
+   bool WasLevelBrokenPrior(const MqlRates &rates[],
+                            const int copied,
+                            const int sweepBarIdx,
+                            const datetime levelTime,
+                            const double level,
+                            const bool isHighLevel) const
+   {
+      for(int k = copied - 1; k > sweepBarIdx; k--)
+      {
+         if(rates[k].time <= levelTime)
+            continue;
+
+         if(isHighLevel && rates[k].close > level)
+            return true;
+         if(!isHighLevel && rates[k].close < level)
+            return true;
+      }
+      return false;
+   }
+
+   // Shared detector for Equal Highs (EQH) and Equal Lows (EQL) liquidity pools
+   void DetectEqualSwings(CMarketData &marketData,
+                          const MqlRates &rates[],
+                          const int copied,
+                          const ENUM_SWING_TYPE swingType,
+                          const double tolerancePrice,
+                          const int recentSweepWindow)
+   {
+      int totalSwings = marketData.TotalSwings();
+      if(totalSwings < 2 || tolerancePrice <= 0.0)
+         return;
+
+      // Collect indices of confirmed swings matching swingType
+      int swingIndices[];
+      int count = 0;
+      for(int i = 0; i < totalSwings; i++)
+      {
+         CSwingPoint* pt = marketData.GetSwing(i);
+         if(CheckPointer(pt) != POINTER_INVALID && pt.IsConfirmed() && pt.SwingType() == swingType)
+         {
+            count++;
+            ArrayResize(swingIndices, count);
+            swingIndices[count - 1] = i;
+         }
+      }
+
+      if(count < 2)
+         return;
+
+      bool used[];
+      ArrayResize(used, count);
+      ArrayInitialize(used, false);
+
+      bool isHighLevel = (swingType == SWING_HIGH);
+
+      for(int a = 0; a < count; a++)
+      {
+         if(used[a])
+            continue;
+
+         CSwingPoint* anchor = marketData.GetSwing(swingIndices[a]);
+         if(CheckPointer(anchor) == POINTER_INVALID)
+            continue;
+
+         double sumPrice   = anchor.Price();
+         double upperPrice = anchor.Price();
+         double lowerPrice = anchor.Price();
+         datetime firstT   = anchor.Time();
+         datetime lastT    = anchor.Time();
+         int touches       = 1;
+
+         for(int b = a + 1; b < count; b++)
+         {
+            if(used[b])
+               continue;
+
+            CSwingPoint* cand = marketData.GetSwing(swingIndices[b]);
+            if(CheckPointer(cand) == POINTER_INVALID)
+               continue;
+
+            double meanPrice = sumPrice / touches;
+            if(MathAbs(cand.Price() - meanPrice) <= tolerancePrice)
+            {
+               used[b]     = true;
+               touches++;
+               sumPrice   += cand.Price();
+               upperPrice  = MathMax(upperPrice, cand.Price());
+               lowerPrice  = MathMin(lowerPrice, cand.Price());
+               if(cand.Time() < firstT) firstT = cand.Time();
+               if(cand.Time() > lastT)  lastT  = cand.Time();
+            }
+         }
+
+         if(touches < 2)
+            continue;
+
+         used[a] = true;
+
+         SLiquidityPool pool;
+         pool.id         = (ulong)lastT;
+         pool.type       = isHighLevel ? LIQ_EQH : LIQ_EQL;
+         pool.price      = sumPrice / touches;
+         pool.upperPrice = upperPrice;
+         pool.lowerPrice = lowerPrice;
+         pool.firstTime  = firstT;
+         pool.lastTime   = lastT;
+         pool.touchCount = touches;
+         pool.isSwept    = false;
+         pool.sweptTime  = 0;
+         pool.timeframe  = m_timeframe;
+
+         // Check bars formed after pool completion to determine if already consumed/broken
+         double triggerLevel = isHighLevel ? pool.upperPrice : pool.lowerPrice;
+         for(int bar = copied - 1; bar >= 1; bar--)
+         {
+            if(rates[bar].time <= pool.lastTime)
+               continue;
+
+            bool bodyBreak = isHighLevel ? (rates[bar].close > triggerLevel) : (rates[bar].close < triggerLevel);
+            bool oldWick   = (bar > recentSweepWindow) &&
+                             (isHighLevel ? (rates[bar].high > triggerLevel) : (rates[bar].low < triggerLevel));
+
+            if(bodyBreak || oldWick)
+            {
+               pool.isSwept   = true;
+               pool.sweptTime = rates[bar].time;
+               break;
+            }
+         }
+
+         if(!pool.isSwept)
+            marketData.AddLiquidityPool(pool);
+      }
+   }
+
 public:
    CLiquidityEngine() :
       m_symbol(_Symbol),
@@ -46,69 +190,170 @@ public:
    {
    }
 
-   bool HasActiveSweep() const              { return m_hasActiveSweep; }
-   SLiquiditySweep GetLatestSweep() const   { return m_latestSweep; }
+   // Explicitly binds engine to target symbol and timeframe
+   void Init(const string symbol, const ENUM_TIMEFRAMES timeframe)
+   {
+      if(symbol != "")
+         m_symbol = symbol;
+      m_timeframe = timeframe;
+   }
+
+   void SetEqualTolerancePips(const double pips) { m_eqlTolerancePips = MathMax(0.1, pips); }
+   ENUM_TIMEFRAMES GetTimeframe() const          { return m_timeframe; }
+
+   bool HasActiveSweep() const                   { return m_hasActiveSweep; }
+   SLiquiditySweep GetLatestSweep() const        { return m_latestSweep; }
 
    //+------------------------------------------------------------------+
-   //| Scans recent bars for Liquidity Sweeps of confirmed swings        |
-   //| (Wick pierces swing extreme, but candle body closes back inside)  |
+   //| Detects Equal Highs (EQH) and Equal Lows (EQL) liquidity pools   |
    //+------------------------------------------------------------------+
-   bool DetectSweeps(const CMarketData &marketData, const int lookbackBars = 10)
+   bool DetectEqualLevels(CMarketData &marketData, const int maxBars = 300, const int recentSweepWindow = 10)
    {
-      m_hasActiveSweep = false;
+      marketData.ClearLiquidityPools();
+
+      if(marketData.TotalSwings() < 2)
+         return false;
 
       MqlRates rates[];
       ArraySetAsSeries(rates, true);
-      int copied = CopyRates(m_symbol, m_timeframe, 0, lookbackBars + 5, rates);
-      if(copied < lookbackBars)
+      int copied = CopyRates(m_symbol, m_timeframe, 0, MathMax(maxBars, 50), rates);
+      if(copied < 10)
          return false;
 
-      CSwingPoint* latestHigh = marketData.GetLatestSwing(SWING_HIGH);
-      CSwingPoint* latestLow  = marketData.GetLatestSwing(SWING_LOW);
+      double pipSize = CUtilities::GetPipSize(m_symbol);
+      if(pipSize <= 0.0)
+         pipSize = 0.0001;
 
-      // Check last closed candles for sweep of latest High or latest Low
-      for(int b = 1; b <= lookbackBars; b++)
+      double tolerancePrice = pipSize * m_eqlTolerancePips;
+
+      DetectEqualSwings(marketData, rates, copied, SWING_HIGH, tolerancePrice, recentSweepWindow);
+      DetectEqualSwings(marketData, rates, copied, SWING_LOW,  tolerancePrice, recentSweepWindow);
+
+      return (marketData.TotalLiquidityPools() > 0);
+   }
+
+   //+------------------------------------------------------------------+
+   //| Scans recent bars for Liquidity Sweeps of EQH/EQL pools and      |
+   //| confirmed swings (wick pierces extreme, body closes inside)      |
+   //+------------------------------------------------------------------+
+   bool DetectSweeps(CMarketData &marketData, const int lookbackBars = 10)
+   {
+      marketData.ClearSweeps();
+      m_hasActiveSweep = false;
+      m_latestSweep = SLiquiditySweep();
+
+      MqlRates rates[];
+      ArraySetAsSeries(rates, true);
+      int fetchBars = MathMax(lookbackBars + 60, 150);
+      int copied = CopyRates(m_symbol, m_timeframe, 0, fetchBars, rates);
+      if(copied <= 2)
+         return false;
+
+      int maxLookback = MathMin(lookbackBars, copied - 1);
+      int totalPools  = marketData.TotalLiquidityPools();
+      int totalSwings = marketData.TotalSwings();
+
+      for(int b = 1; b <= maxLookback; b++)
       {
-         // 1. Bearish Liquidity Sweep (Buy-side liquidity run)
-         // Wick > Swing High, but candle body (Close & Open) strictly < Swing High
-         if(latestHigh != NULL && latestHigh.IsConfirmed() && rates[b].time > latestHigh.Time())
+         bool matchedHighOnBar = false;
+         bool matchedLowOnBar  = false;
+
+         // 1. Prioritize Equal High / Equal Low Liquidity Pool sweeps
+         for(int p = 0; p < totalPools; p++)
          {
-            if(rates[b].high > latestHigh.Price() && 
-               rates[b].close < latestHigh.Price() && 
-               rates[b].open < latestHigh.Price())
+            SLiquidityPool pool;
+            if(!marketData.GetLiquidityPool(p, pool) || pool.isSwept)
+               continue;
+            if(rates[b].time <= pool.lastTime)
+               continue;
+
+            bool isHighLevel = (pool.type == LIQ_EQH);
+            if((isHighLevel && matchedHighOnBar) || (!isHighLevel && matchedLowOnBar))
+               continue;
+
+            double triggerLevel = isHighLevel ? pool.upperPrice : pool.lowerPrice;
+            if(IsWickSweep(rates[b], triggerLevel, isHighLevel) &&
+               !WasLevelBrokenPrior(rates, copied, b, pool.lastTime, triggerLevel, isHighLevel))
             {
-               m_latestSweep.id = (ulong)rates[b].time;
-               m_latestSweep.isBullishSweep = false; // Bearish trigger
-               m_latestSweep.sweepPrice = latestHigh.Price();
-               m_latestSweep.extremeWickPrice = rates[b].high;
-               m_latestSweep.time = rates[b].time;
-               m_latestSweep.barIndex = b;
-               m_hasActiveSweep = true;
-               return true;
+               SLiquiditySweep sweep;
+               sweep.id               = (ulong)rates[b].time;
+               sweep.isBullishSweep   = !isHighLevel;
+               sweep.sweepPrice       = pool.price;
+               sweep.extremeWickPrice = isHighLevel ? rates[b].high : rates[b].low;
+               sweep.time             = rates[b].time;
+               sweep.barIndex         = b;
+               sweep.isPoolSweep      = true;
+               sweep.poolType         = pool.type;
+
+               marketData.AddSweep(sweep);
+               pool.isSwept   = true;
+               pool.sweptTime = rates[b].time;
+               marketData.SetLiquidityPool(p, pool);
+
+               if(!m_hasActiveSweep)
+               {
+                  m_latestSweep    = sweep;
+                  m_hasActiveSweep = true;
+               }
+
+               if(isHighLevel) matchedHighOnBar = true;
+               else            matchedLowOnBar  = true;
             }
          }
 
-         // 2. Bullish Liquidity Sweep (Sell-side liquidity run)
-         // Wick < Swing Low, but candle body (Close & Open) strictly > Swing Low
-         if(latestLow != NULL && latestLow.IsConfirmed() && rates[b].time > latestLow.Time())
+         // 2. Check confirmed Swing High / Swing Low sweeps (most recent intact swings first)
+         for(int s = totalSwings - 1; s >= 0; s--)
          {
-            if(rates[b].low < latestLow.Price() && 
-               rates[b].close > latestLow.Price() && 
-               rates[b].open > latestLow.Price())
+            if(matchedHighOnBar && matchedLowOnBar)
+               break;
+
+            CSwingPoint* sw = marketData.GetSwing(s);
+            if(CheckPointer(sw) == POINTER_INVALID || !sw.IsConfirmed())
+               continue;
+            if(rates[b].time <= sw.Time())
+               continue;
+
+            bool isHighLevel = sw.IsHigh();
+            if((isHighLevel && matchedHighOnBar) || (!isHighLevel && matchedLowOnBar))
+               continue;
+
+            if(IsWickSweep(rates[b], sw.Price(), isHighLevel) &&
+               !WasLevelBrokenPrior(rates, copied, b, sw.Time(), sw.Price(), isHighLevel))
             {
-               m_latestSweep.id = (ulong)rates[b].time;
-               m_latestSweep.isBullishSweep = true; // Bullish trigger
-               m_latestSweep.sweepPrice = latestLow.Price();
-               m_latestSweep.extremeWickPrice = rates[b].low;
-               m_latestSweep.time = rates[b].time;
-               m_latestSweep.barIndex = b;
-               m_hasActiveSweep = true;
-               return true;
+               SLiquiditySweep sweep;
+               sweep.id               = (ulong)rates[b].time;
+               sweep.isBullishSweep   = !isHighLevel;
+               sweep.sweepPrice       = sw.Price();
+               sweep.extremeWickPrice = isHighLevel ? rates[b].high : rates[b].low;
+               sweep.time             = rates[b].time;
+               sweep.barIndex         = b;
+               sweep.isPoolSweep      = false;
+               sweep.poolType         = LIQ_NONE;
+
+               marketData.AddSweep(sweep);
+
+               if(!m_hasActiveSweep)
+               {
+                  m_latestSweep    = sweep;
+                  m_hasActiveSweep = true;
+               }
+
+               if(isHighLevel) matchedHighOnBar = true;
+               else            matchedLowOnBar  = true;
             }
          }
       }
 
-      return false;
+      return m_hasActiveSweep;
+   }
+
+   //+------------------------------------------------------------------+
+   //| Full Liquidity Pipeline: Detects EQH/EQL pools then sweeps       |
+   //+------------------------------------------------------------------+
+   bool ScanLiquidity(CMarketData &marketData, const int maxBars = 300, const int lookbackBars = 10)
+   {
+      DetectEqualLevels(marketData, maxBars, lookbackBars);
+      return DetectSweeps(marketData, lookbackBars);
    }
 };
 

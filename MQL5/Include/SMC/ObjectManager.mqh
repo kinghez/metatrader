@@ -28,6 +28,7 @@ private:
    bool                 m_showZones;
    bool                 m_showOrderBlocks;
    bool                 m_showFVGs;
+   bool                 m_showLiquidity;
    color                m_highColor;
    color                m_lowColor;
    color                m_supplyColor;
@@ -36,7 +37,34 @@ private:
    color                m_obBearishColor;
    color                m_fvgBullishColor;
    color                m_fvgBearishColor;
+   color                m_liqPoolColor;
    int                  m_fontSize;
+
+   // Shared rectangle renderer for Zones, Order Blocks, and Fair Value Gaps
+   void DrawRectObject(const string objName,
+                       const datetime startTime,
+                       const double topPrice,
+                       const datetime endTime,
+                       const double bottomPrice,
+                       const color rectColor)
+   {
+      if(ObjectFind(m_chartId, objName) < 0)
+      {
+         ObjectCreate(m_chartId, objName, OBJ_RECTANGLE, 0, startTime, topPrice, endTime, bottomPrice);
+         ObjectSetInteger(m_chartId, objName, OBJPROP_COLOR, rectColor);
+         ObjectSetInteger(m_chartId, objName, OBJPROP_BGCOLOR, rectColor);
+         ObjectSetInteger(m_chartId, objName, OBJPROP_FILL, true);
+         ObjectSetInteger(m_chartId, objName, OBJPROP_BACK, true);
+         ObjectSetInteger(m_chartId, objName, OBJPROP_SELECTABLE, false);
+         ObjectSetInteger(m_chartId, objName, OBJPROP_HIDDEN, true);
+      }
+      else
+      {
+         ObjectSetDouble(m_chartId, objName, OBJPROP_PRICE, 0, topPrice);
+         ObjectSetDouble(m_chartId, objName, OBJPROP_PRICE, 1, bottomPrice);
+         ObjectSetInteger(m_chartId, objName, OBJPROP_TIME, 1, endTime);
+      }
+   }
 
 public:
    // Default Constructor
@@ -49,6 +77,7 @@ public:
       m_showZones(true),
       m_showOrderBlocks(true),
       m_showFVGs(true),
+      m_showLiquidity(true),
       m_highColor(InpSwingHighColor),
       m_lowColor(InpSwingLowColor),
       m_supplyColor(C'255,190,190'),
@@ -57,6 +86,7 @@ public:
       m_obBearishColor(C'255,180,180'),
       m_fvgBullishColor(C'200,240,255'),
       m_fvgBearishColor(C'255,220,220'),
+      m_liqPoolColor(clrGold),
       m_fontSize(InpLabelFontSize)
    {
    }
@@ -73,9 +103,12 @@ public:
    void SetPrefix(const string prefix)             { m_prefix = prefix; }
    string GetPrefix() const                        { return m_prefix; }
    void SetChartId(const long chartId)             { m_chartId = chartId; }
+   void SetShowLabels(const bool show)             { m_showLabels = show; }
+   void SetShowPoints(const bool show)             { m_showPoints = show; }
    void SetShowZones(const bool show)              { m_showZones = show; }
    void SetShowOrderBlocks(const bool show)        { m_showOrderBlocks = show; }
    void SetShowFVGs(const bool show)               { m_showFVGs = show; }
+   void SetShowLiquidity(const bool show)          { m_showLiquidity = show; }
 
    //+------------------------------------------------------------------+
    //| Cleanly deletes all framework objects on the target chart        |
@@ -87,6 +120,19 @@ public:
          ObjectsDeleteAll(m_chartId, m_prefix);
          ChartRedraw(m_chartId);
       }
+   }
+
+   //+------------------------------------------------------------------+
+   //| Clears analysis overlays while preserving Dashboard UI objects   |
+   //+------------------------------------------------------------------+
+   void ClearAnalysisObjects()
+   {
+      if(m_chartId < 0)
+         return;
+
+      string tags[] = {"ARW_", "LBL_", "ZONE_", "OB_", "FVG_", "LIQ_", "SWEEP_", "HUD_BIAS"};
+      for(int i = 0; i < ArraySize(tags); i++)
+         ObjectsDeleteAll(m_chartId, m_prefix + tags[i]);
    }
 
    //+------------------------------------------------------------------+
@@ -170,22 +216,7 @@ public:
       if(periodSec <= 0) periodSec = 3600;
       datetime futureTime = (datetime)(TimeCurrent() + (periodSec * 20));
 
-      if(ObjectFind(m_chartId, zoneName) < 0)
-      {
-         ObjectCreate(m_chartId, zoneName, OBJ_RECTANGLE, 0, zone.creationTime, zone.topPrice, futureTime, zone.bottomPrice);
-         ObjectSetInteger(m_chartId, zoneName, OBJPROP_COLOR, zoneColor);
-         ObjectSetInteger(m_chartId, zoneName, OBJPROP_BGCOLOR, zoneColor);
-         ObjectSetInteger(m_chartId, zoneName, OBJPROP_FILL, true);
-         ObjectSetInteger(m_chartId, zoneName, OBJPROP_BACK, true);
-         ObjectSetInteger(m_chartId, zoneName, OBJPROP_SELECTABLE, false);
-         ObjectSetInteger(m_chartId, zoneName, OBJPROP_HIDDEN, true);
-      }
-      else
-      {
-         ObjectSetDouble(m_chartId, zoneName, OBJPROP_PRICE, 0, zone.topPrice);
-         ObjectSetDouble(m_chartId, zoneName, OBJPROP_PRICE, 1, zone.bottomPrice);
-         ObjectSetInteger(m_chartId, zoneName, OBJPROP_TIME, 1, futureTime);
-      }
+      DrawRectObject(zoneName, zone.creationTime, zone.topPrice, futureTime, zone.bottomPrice, zoneColor);
    }
 
    //+------------------------------------------------------------------+
@@ -203,22 +234,7 @@ public:
       if(periodSec <= 0) periodSec = 3600;
       datetime futureTime = (datetime)(TimeCurrent() + (periodSec * 15));
 
-      if(ObjectFind(m_chartId, obName) < 0)
-      {
-         ObjectCreate(m_chartId, obName, OBJ_RECTANGLE, 0, ob.time, ob.highPrice, futureTime, ob.lowPrice);
-         ObjectSetInteger(m_chartId, obName, OBJPROP_COLOR, obColor);
-         ObjectSetInteger(m_chartId, obName, OBJPROP_BGCOLOR, obColor);
-         ObjectSetInteger(m_chartId, obName, OBJPROP_FILL, true);
-         ObjectSetInteger(m_chartId, obName, OBJPROP_BACK, true);
-         ObjectSetInteger(m_chartId, obName, OBJPROP_SELECTABLE, false);
-         ObjectSetInteger(m_chartId, obName, OBJPROP_HIDDEN, true);
-      }
-      else
-      {
-         ObjectSetDouble(m_chartId, obName, OBJPROP_PRICE, 0, ob.highPrice);
-         ObjectSetDouble(m_chartId, obName, OBJPROP_PRICE, 1, ob.lowPrice);
-         ObjectSetInteger(m_chartId, obName, OBJPROP_TIME, 1, futureTime);
-      }
+      DrawRectObject(obName, ob.time, ob.highPrice, futureTime, ob.lowPrice, obColor);
    }
 
    //+------------------------------------------------------------------+
@@ -236,21 +252,59 @@ public:
       if(periodSec <= 0) periodSec = 3600;
       datetime futureTime = (datetime)(TimeCurrent() + (periodSec * 10));
 
-      if(ObjectFind(m_chartId, fvgName) < 0)
+      DrawRectObject(fvgName, fvg.time, fvg.topPrice, futureTime, fvg.bottomPrice, fvgColor);
+   }
+
+   //+------------------------------------------------------------------+
+   //| Renders an Equal Highs (EQH) / Equal Lows (EQL) Liquidity Pool   |
+   //+------------------------------------------------------------------+
+   void DrawLiquidityPool(const SLiquidityPool &pool)
+   {
+      if(!m_enabled || !m_showLiquidity || pool.isSwept || pool.type == LIQ_NONE)
+         return;
+
+      string tag = (pool.type == LIQ_EQH) ? "EQH_" : "EQL_";
+      string lineName = m_prefix + "LIQ_" + tag + IntegerToString((long)pool.id);
+      string lblName  = m_prefix + "LIQ_LBL_" + tag + IntegerToString((long)pool.id);
+      string lblText  = StringFormat("%s (%dx)", (pool.type == LIQ_EQH ? "EQH" : "EQL"), pool.touchCount);
+
+      long periodSec = PeriodSeconds(PERIOD_CURRENT);
+      if(periodSec <= 0) periodSec = 3600;
+      datetime futureTime = (datetime)(TimeCurrent() + (periodSec * 12));
+
+      if(ObjectFind(m_chartId, lineName) < 0)
       {
-         ObjectCreate(m_chartId, fvgName, OBJ_RECTANGLE, 0, fvg.time, fvg.topPrice, futureTime, fvg.bottomPrice);
-         ObjectSetInteger(m_chartId, fvgName, OBJPROP_COLOR, fvgColor);
-         ObjectSetInteger(m_chartId, fvgName, OBJPROP_BGCOLOR, fvgColor);
-         ObjectSetInteger(m_chartId, fvgName, OBJPROP_FILL, true);
-         ObjectSetInteger(m_chartId, fvgName, OBJPROP_BACK, true);
-         ObjectSetInteger(m_chartId, fvgName, OBJPROP_SELECTABLE, false);
-         ObjectSetInteger(m_chartId, fvgName, OBJPROP_HIDDEN, true);
+         ObjectCreate(m_chartId, lineName, OBJ_TREND, 0, pool.firstTime, pool.price, futureTime, pool.price);
+         ObjectSetInteger(m_chartId, lineName, OBJPROP_COLOR, m_liqPoolColor);
+         ObjectSetInteger(m_chartId, lineName, OBJPROP_STYLE, STYLE_DASH);
+         ObjectSetInteger(m_chartId, lineName, OBJPROP_WIDTH, 1);
+         ObjectSetInteger(m_chartId, lineName, OBJPROP_RAY_RIGHT, false);
+         ObjectSetInteger(m_chartId, lineName, OBJPROP_BACK, true);
+         ObjectSetInteger(m_chartId, lineName, OBJPROP_SELECTABLE, false);
+         ObjectSetInteger(m_chartId, lineName, OBJPROP_HIDDEN, true);
       }
       else
       {
-         ObjectSetDouble(m_chartId, fvgName, OBJPROP_PRICE, 0, fvg.topPrice);
-         ObjectSetDouble(m_chartId, fvgName, OBJPROP_PRICE, 1, fvg.bottomPrice);
-         ObjectSetInteger(m_chartId, fvgName, OBJPROP_TIME, 1, futureTime);
+         ObjectSetDouble(m_chartId, lineName, OBJPROP_PRICE, 0, pool.price);
+         ObjectSetDouble(m_chartId, lineName, OBJPROP_PRICE, 1, pool.price);
+         ObjectSetInteger(m_chartId, lineName, OBJPROP_TIME, 1, futureTime);
+      }
+
+      if(ObjectFind(m_chartId, lblName) < 0)
+      {
+         ObjectCreate(m_chartId, lblName, OBJ_TEXT, 0, pool.lastTime, pool.price);
+         ObjectSetString(m_chartId, lblName, OBJPROP_TEXT, lblText);
+         ObjectSetString(m_chartId, lblName, OBJPROP_FONT, "Arial Bold");
+         ObjectSetInteger(m_chartId, lblName, OBJPROP_FONTSIZE, 8);
+         ObjectSetInteger(m_chartId, lblName, OBJPROP_COLOR, m_liqPoolColor);
+         ObjectSetInteger(m_chartId, lblName, OBJPROP_ANCHOR, (pool.type == LIQ_EQH) ? ANCHOR_LOWER : ANCHOR_UPPER);
+         ObjectSetInteger(m_chartId, lblName, OBJPROP_SELECTABLE, false);
+         ObjectSetInteger(m_chartId, lblName, OBJPROP_HIDDEN, true);
+      }
+      else
+      {
+         ObjectSetString(m_chartId, lblName, OBJPROP_TEXT, lblText);
+         ObjectMove(m_chartId, lblName, 0, pool.lastTime, pool.price);
       }
    }
 
@@ -259,11 +313,16 @@ public:
    //+------------------------------------------------------------------+
    void DrawSweep(const SLiquiditySweep &sweep)
    {
-      if(!m_enabled || sweep.time == 0)
+      if(!m_enabled || !m_showLiquidity || sweep.time == 0)
          return;
 
-      string sweepName = m_prefix + "SWEEP_" + IntegerToString((long)sweep.id);
-      string sweepText = sweep.isBullishSweep ? "▲ LIQ SWEEP (SELL-SIDE)" : "▼ LIQ SWEEP (BUY-SIDE)";
+      string dirTag    = sweep.isBullishSweep ? "BULL_" : "BEAR_";
+      string sweepName = m_prefix + "SWEEP_" + dirTag + IntegerToString((long)sweep.id);
+      string poolNote  = "";
+      if(sweep.isPoolSweep)
+         poolNote = (sweep.poolType == LIQ_EQH) ? " [EQH]" : ((sweep.poolType == LIQ_EQL) ? " [EQL]" : "");
+
+      string sweepText  = (sweep.isBullishSweep ? "▲ LIQ SWEEP (SELL-SIDE)" : "▼ LIQ SWEEP (BUY-SIDE)") + poolNote;
       color  sweepColor = sweep.isBullishSweep ? m_highColor : m_lowColor;
 
       if(ObjectFind(m_chartId, sweepName) < 0)
@@ -276,6 +335,11 @@ public:
          ObjectSetInteger(m_chartId, sweepName, OBJPROP_ANCHOR, sweep.isBullishSweep ? ANCHOR_UPPER : ANCHOR_LOWER);
          ObjectSetInteger(m_chartId, sweepName, OBJPROP_SELECTABLE, false);
          ObjectSetInteger(m_chartId, sweepName, OBJPROP_HIDDEN, true);
+      }
+      else
+      {
+         ObjectSetString(m_chartId, sweepName, OBJPROP_TEXT, sweepText);
+         ObjectMove(m_chartId, sweepName, 0, sweep.time, sweep.extremeWickPrice);
       }
    }
 
@@ -334,12 +398,38 @@ public:
       ChartRedraw(m_chartId);
    }
 
+   void RenderAllLiquidityPools(const CMarketData &marketData)
+   {
+      if(!m_enabled || !m_showLiquidity) return;
+      int total = marketData.TotalLiquidityPools();
+      for(int i = 0; i < total; i++)
+      {
+         SLiquidityPool p;
+         if(marketData.GetLiquidityPool(i, p))
+            DrawLiquidityPool(p);
+      }
+      ChartRedraw(m_chartId);
+   }
+
+   void RenderAllSweeps(const CMarketData &marketData)
+   {
+      if(!m_enabled || !m_showLiquidity) return;
+      int total = marketData.TotalSweeps();
+      for(int i = 0; i < total; i++)
+      {
+         SLiquiditySweep s;
+         if(marketData.GetSweep(i, s))
+            DrawSweep(s);
+      }
+      ChartRedraw(m_chartId);
+   }
+
    //+------------------------------------------------------------------+
    //| On-chart Status HUD displaying Trend Bias and Full SMC Metrics   |
    //+------------------------------------------------------------------+
-   void DrawTrendBiasHUD(const ENUM_TREND_BIAS bias, const string sequence, 
-                         const int swingsCount, const int zonesCount, 
-                         const int obCount, const int fvgCount)
+   void DrawTrendBiasHUD(const ENUM_TREND_BIAS bias, const string sequence,
+                         const int swingsCount, const int zonesCount = 0,
+                         const int obCount = 0, const int fvgCount = 0)
    {
       if(!m_enabled) return;
 

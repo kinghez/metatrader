@@ -22,25 +22,50 @@ private:
    string               m_symbol;
    ENUM_TIMEFRAMES      m_timeframe;
    double               m_atrFilterMultiplier;
+   int                  m_atrHandle;
 
 public:
    COrderBlockEngine() :
       m_symbol(_Symbol),
       m_timeframe(PERIOD_CURRENT),
-      m_atrFilterMultiplier(0.8)
+      m_atrFilterMultiplier(0.8),
+      m_atrHandle(INVALID_HANDLE)
    {
    }
 
    COrderBlockEngine(const string symbol, const ENUM_TIMEFRAMES timeframe, const double atrMult = 0.8) :
       m_symbol(symbol),
       m_timeframe(timeframe),
-      m_atrFilterMultiplier(atrMult)
+      m_atrFilterMultiplier(atrMult),
+      m_atrHandle(INVALID_HANDLE)
    {
    }
 
    ~COrderBlockEngine()
    {
+      Release();
    }
+
+   void Release()
+   {
+      if(m_atrHandle != INVALID_HANDLE)
+      {
+         IndicatorRelease(m_atrHandle);
+         m_atrHandle = INVALID_HANDLE;
+      }
+   }
+
+   // Explicitly binds engine to target symbol and timeframe
+   void Init(const string symbol, const ENUM_TIMEFRAMES timeframe)
+   {
+      if(symbol != "")
+         m_symbol = symbol;
+      m_timeframe = timeframe;
+      Release();
+      m_atrHandle = iATR(m_symbol, m_timeframe, InpATRPeriod);
+   }
+
+   ENUM_TIMEFRAMES GetTimeframe() const { return m_timeframe; }
 
    //+------------------------------------------------------------------+
    //| Scans for valid institutional Order Blocks with FVG confirmation  |
@@ -55,9 +80,9 @@ public:
       if(copied < 20)
          return false;
 
-      double atr = CUtilities::CalculateATR(m_symbol, m_timeframe, InpATRPeriod, 1);
-      if(atr <= 0.0)
-         atr = (rates[0].high - rates[0].low) * 2.0;
+      if(m_atrHandle == INVALID_HANDLE)
+         m_atrHandle = iATR(m_symbol, m_timeframe, InpATRPeriod);
+      double atr = CUtilities::ReadATRFromHandle(m_atrHandle, rates, copied, InpATRPeriod);
 
       for(int i = copied - 4; i >= 2; i--)
       {
@@ -164,6 +189,40 @@ public:
                   minDistance = dist;
                   outOB = ob;
                   found = true;
+               }
+            }
+         }
+      }
+      return found;
+   }
+
+   //+------------------------------------------------------------------+
+   //| Checks whether price is currently inside an active Order Block   |
+   //+------------------------------------------------------------------+
+   bool IsPriceInOrderBlock(const CMarketData &marketData,
+                            const double price,
+                            const bool isBullish,
+                            SOrderBlock &outOB) const
+   {
+      int total = marketData.TotalOrderBlocks();
+      double bestGap = -1.0;
+      bool found = false;
+
+      for(int i = 0; i < total; i++)
+      {
+         SOrderBlock ob;
+         if(marketData.GetOrderBlock(i, ob))
+         {
+            if(ob.isBullish == isBullish && !ob.isMitigated)
+            {
+               if(price >= ob.lowPrice && price <= ob.highPrice)
+               {
+                  if(!found || ob.fvgGapSize > bestGap)
+                  {
+                     bestGap = ob.fvgGapSize;
+                     outOB = ob;
+                     found = true;
+                  }
                }
             }
          }

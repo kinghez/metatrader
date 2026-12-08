@@ -81,7 +81,7 @@ void OnStart()
    Print("[PASS] Test 3: Liquidity sweep detection routine executed successfully.");
    testsPassed++;
 
-   // Test 4: Nearest OB Spatial Query
+   // Test 4: Nearest OB Spatial Query & Tap Helper
    SOrderBlock nearestOB;
    double currentBid = SymbolInfoDouble(_Symbol, SYMBOL_BID);
    bool foundOB = obEngine.GetNearestOrderBlock(marketData, currentBid, true, nearestOB);
@@ -89,9 +89,37 @@ void OnStart()
    {
       Print(StringFormat("[INFO] Nearest Bullish OB: High=%.5f, Low=%.5f, Time=%s",
                          nearestOB.highPrice, nearestOB.lowPrice, TimeToString(nearestOB.time)));
+      SOrderBlock tappedOB;
+      double midOB = (nearestOB.highPrice + nearestOB.lowPrice) * 0.5;
+      if(obEngine.IsPriceInOrderBlock(marketData, midOB, true, tappedOB))
+         Print("[INFO] Verified IsPriceInOrderBlock() matches OB midpoint.");
    }
    Print("[PASS] Test 4: Spatial Order Block query executed.");
    testsPassed++;
+
+   // Test 5: Equal Highs (EQH) / Equal Lows (EQL) Liquidity Pool Clustering
+   CMarketData liqData;
+   CSwingPoint* eqh1 = new CSwingPoint(now - 120, 1.10500, 3, SWING_HIGH, 0.0010); eqh1.SetConfirmed(true); liqData.AddSwing(eqh1);
+   CSwingPoint* eql1 = new CSwingPoint(now - 90,  1.09500, 2, SWING_LOW,  0.0010); eql1.SetConfirmed(true); liqData.AddSwing(eql1);
+   CSwingPoint* eqh2 = new CSwingPoint(now,       1.10510, 1, SWING_HIGH, 0.0010); eqh2.SetConfirmed(true); liqData.AddSwing(eqh2);
+   CSwingPoint* eql2 = new CSwingPoint(now,       1.09508, 0, SWING_LOW,  0.0010); eql2.SetConfirmed(true); liqData.AddSwing(eql2);
+
+   bool poolsFound = liqEngine.DetectEqualLevels(liqData, 200, 10);
+   if(poolsFound && liqData.TotalLiquidityPools() == 2)
+   {
+      SLiquidityPool p0, p1;
+      liqData.GetLiquidityPool(0, p0);
+      liqData.GetLiquidityPool(1, p1);
+      Print(StringFormat("[PASS] Test 5: EQH/EQL detected (%d pools | Types: %d, %d).",
+                         liqData.TotalLiquidityPools(), (int)p0.type, (int)p1.type));
+      testsPassed++;
+   }
+   else
+   {
+      Print(StringFormat("[FAIL] Test 5: Expected 2 EQH/EQL pools, got %d.", liqData.TotalLiquidityPools()));
+      testsFailed++;
+   }
+   liqData.ClearAll();
 
    // Cleanup
    marketData.ClearAll();

@@ -46,5 +46,17 @@ input int    InpRolloverStartHour      = 23;            // Rollover Start Hour (
 input int    InpRolloverEndHour        = 0;             // Rollover End Hour (Server)
 input double InpMaxDailyDrawdownPct    = 3.0;           // Hard Daily Loss Circuit-Breaker (%)
 
+//--- 5. Multi-Channel Alert & Notification System
+input group "=== 5. Multi-Channel Alert & Notification System ==="
+input bool   InpEnableAlerts           = true;          // Enable Institutional Alerts
+input bool   InpAlertDesktopPopup      = true;          // Enable MT5 Desktop Popup Alerts
+input bool   InpAlertMobilePush        = false;         // Enable MT5 Mobile Push Notifications
+input bool   InpAlertWebhook           = false;         // Enable Discord / Telegram Webhook
+input string InpWebhookURL             = "";            // Discord or Telegram Webhook URL
+input bool   InpWebhookIsTelegram      = false;         // Format Webhook Payload for Telegram Bot API
+input string InpTelegramChatId         = "";            // Telegram Chat ID (when Telegram enabled)
+input int    InpAlertCooldownSeconds   = 300;           // Rate-Limit Cooldown per Event (Seconds)
+input int    InpAlertMinConfluence     = 65;            // Min Confluence Score for HTF Zone Tap Alert
+
 #endif // __IMSF_SETTINGS_MQH__
 

@@ -30,6 +30,8 @@ struct SDashboardData
    bool                 isRollover;
 
    // MTF Bias & Confluence
+   ENUM_TIMEFRAMES      macroPeriod;
+   ENUM_TIMEFRAMES      setupPeriod;
    ENUM_TREND_BIAS      macroBias;
    ENUM_TREND_BIAS      setupBias;
    ENUM_TREND_BIAS      triggerBias;
@@ -70,6 +72,8 @@ struct SDashboardData
       spreadPips = 0.0;
       sessionName = "UNKNOWN";
       isRollover = false;
+      macroPeriod = PERIOD_H4;
+      setupPeriod = PERIOD_H1;
       macroBias = BIAS_NEUTRAL;
       setupBias = BIAS_NEUTRAL;
       triggerBias = BIAS_NEUTRAL;
@@ -310,14 +314,16 @@ private:
          // --- Section 2: MTF Structure Matrix ---
          SetLabel("SEC_MTF", "── MTF STRUCTURE MATRIX ──", Scale(10), Scale(102), m_clrSecHeader, 7, true, true);
 
-         // Macro H4
+         // Macro Tier
          color macroClr = (data.macroBias == BIAS_BULLISH) ? m_clrValBullish : ((data.macroBias == BIAS_BEARISH) ? m_clrValBearish : m_clrValNeutral);
-         SetLabel("LBL_MACRO_K", "Macro Tier (H4):", colKey, Scale(116), m_clrLabel, 8, false, true);
+         string macroKey = StringFormat("Macro Tier (%s):", CUtilities::PeriodToString(data.macroPeriod));
+         SetLabel("LBL_MACRO_K", macroKey, colKey, Scale(116), m_clrLabel, 8, false, true);
          SetLabel("LBL_MACRO_V", CUtilities::BiasToString(data.macroBias), colVal, Scale(116), macroClr, 8, true, true);
 
-         // Setup H1
+         // Setup Tier
          color setupClr = (data.setupBias == BIAS_BULLISH) ? m_clrValBullish : ((data.setupBias == BIAS_BEARISH) ? m_clrValBearish : m_clrValNeutral);
-         SetLabel("LBL_SETUP_K", "Setup Tier (H1):", colKey, Scale(132), m_clrLabel, 8, false, true);
+         string setupKey = StringFormat("Setup Tier (%s):", CUtilities::PeriodToString(data.setupPeriod));
+         SetLabel("LBL_SETUP_K", setupKey, colKey, Scale(132), m_clrLabel, 8, false, true);
          SetLabel("LBL_SETUP_V", CUtilities::BiasToString(data.setupBias), colVal, Scale(132), setupClr, 8, true, true);
 
          // Trigger Chart
@@ -582,6 +588,15 @@ public:
    {
       datetime todayStart = iTime(symbol, PERIOD_D1, 0);
       if(todayStart <= 0)
+      {
+         MqlDateTime dt;
+         TimeToStruct(TimeCurrent(), dt);
+         dt.hour = 0;
+         dt.min  = 0;
+         dt.sec  = 0;
+         todayStart = StructToTime(dt);
+      }
+      if(todayStart <= 0)
          return 0.0;
 
       if(!HistorySelect(todayStart, TimeCurrent()))
@@ -734,9 +749,11 @@ public:
       }
 
       // MTF Confluence
-      data.macroBias = mtf.GetBias(PERIOD_H4);
-      data.setupBias = mtf.GetBias(PERIOD_H1);
-      data.triggerBias = mtf.GetBias(period);
+      data.macroPeriod = mtf.MacroTimeframe();
+      data.setupPeriod = mtf.SetupTimeframe();
+      data.macroBias   = mtf.GetMacroBias();
+      data.setupBias   = mtf.GetSetupBias();
+      data.triggerBias = mtf.GetTriggerBias();
       data.confluenceScore = mtf.GetConfluenceScore();
       data.confluenceBias = mtf.GetConfluenceBias();
 

@@ -4,9 +4,9 @@
 **Project Codename:** `InstitutionalSMC`  
 **Target Platform:** MetaTrader 5 (MQL5) & Python (Research / ML)  
 **Architecture:** Modular, Event-Driven, Headless-First OOP Framework  
-**Current Status:** Phase 10 — Institutional On-Chart Dashboard & GUI  
-**Document Version:** 1.0.0  
-**Last Updated:** 2026-11-23  
+**Current Status:** Phase 13 — Runtime Verification Complete (Live CSV & ML Pipeline Verified; EA Profit Factor / Out-of-Sample Edge Targets Partially Met)  
+**Document Version:** 1.0.1  
+**Last Updated:** 2026-12-01  
 
 ---
 
@@ -90,6 +90,7 @@ metatrader/
 │   │       ├── NewsFilter.mqh         # High-impact news blackout filter
 │   │       ├── SpreadFilter.mqh       # Rollover and spread widening protection
 │   │       ├── SignalGenerator.mqh    # 3-tier execution strategy logic
+│   │       ├── AlertManager.mqh       # Multi-channel alert & webhook router
 │   │       └── Dashboard.mqh          # On-chart HUD / Information panel
 │   │
 │   └── Scripts/
@@ -126,9 +127,9 @@ metatrader/
 | **8** | `v0.9.0` | Multi-Timeframe (MTF) Synchronization Engine | Sprint 6 | [x] Completed | 2026-11-24 | KH |
 | **9** | `v1.0.0` | Production Hardening & Overnight Risk Guard | Sprint 7 | [x] Completed | 2026-11-24 | KH |
 | **10** | `v1.1.0` | Institutional On-Chart Dashboard & GUI | Sprint 8 | [x] Completed | 2026-11-24 | KH |
-| **11** | `v1.2.0` | Multi-Channel Alert & Notification System | Sprint 8 | [ ] Pending | — | — |
-| **12** | `v2.0.0` | Full Institutional Expert Advisor (Autonomous) | Sprint 9 | [ ] Pending | — | — |
-| **13** | `v3.0.0` | Python Integration, Feature Export & ML Model | Sprint 10 | [ ] Pending | — | — |
+| **11** | `v1.2.0` | Multi-Channel Alert & Notification System | Sprint 8 | [x] Completed | 2026-11-29 | KH |
+| **12** | `v2.0.0` | Full Institutional Expert Advisor (Autonomous) | Sprint 9 | [ ] In Progress (Verified; Targets Partial) | — | — |
+| **13** | `v3.0.0` | Python Integration, Feature Export & ML Model | Sprint 10 | [ ] In Progress (Verified; Edge Partial) | — | — |
 
 ---
 
@@ -400,7 +401,7 @@ Design an institutional Heads-Up Display (HUD) on the chart showing real-time ma
 
 ### Phase 11: Multi-Channel Alert & Notification System
 * **Version:** `v1.2.0`
-* **Status:** `[ ] Pending`
+* **Status:** `[x] Completed`
 * **Dependencies:** Phase 10
 
 #### Objective
@@ -415,50 +416,56 @@ Notify traders instantly when high-confluence institutional events occur.
 * Confirmed Change of Character (CHoCH).
 
 #### Acceptance Criteria
-- [ ] Rate-limited alerts (prevents notification spamming on volatile candles).
+- [x] Rate-limited alerts (prevents notification spamming on volatile candles).
 
 ---
 
 ### Phase 12: Production-Grade Expert Advisor (Autonomous)
 * **Version:** `v2.0.0`
-* **Status:** `[ ] Pending`
+* **Status:** `[ ] In Progress (Backtests Executed — 5Y Targets Partially Met)`
 * **Dependencies:** Phase 9, Phase 11
 
 #### Objective
 Assemble all engines into the flagship autonomous trading robot (`InstitutionalSMC_EA.mq5`) executing the full 3-tier multi-timeframe strategy.
 
 #### Deliverables
-* `MQL5/Experts/InstitutionalSMC_EA.mq5`: Complete autonomous EA.
-* `MQL5/Include/SMC/SignalGenerator.mqh`: High-confluence entry rules combining HTF bias, LTF sweep/CHoCH, and FVG mitigation.
-* Complete Strategy Tester backtest reports across 5 major pairs (EURUSD, GBPUSD, USDJPY, AUDUSD, XAUUSD) over 5+ years of real tick data.
+* `MQL5/Experts/InstitutionalSMC_EA.mq5`: Complete autonomous EA. *(Implemented, hardened, & compiled with 0 errors/warnings)*
+* `MQL5/Include/SMC/SignalGenerator.mqh`: High-confluence entry rules combining HTF bias, LTF sweep/CHoCH, and FVG mitigation. *(Implemented, refined with structural ATR stop floor & candle confirmation, & verified in `Test_SignalGenerator` 5/5)*
+* Strategy Tester evaluations across 5 target pairs (`EURUSD`, `GBPUSD`, `USDJPY`, `AUDUSD`, `XAUUSD`):
+  * **Real-Tick (`Model=4`, `2026.02.01–2026.11.29`)**: `EURUSD M15` (`H4/H1/M15` explicit defaults) achieved `PF=1.12`, `MaxEqDD=8.57%`, `+$213.70` (`40` trades, `52.50%` win rate); `EURUSD M15` (`D1/H4/M15` hierarchy) reached `PF=1.87`, `MaxEqDD=2.73%`, `+$541.88` (`13` trades, `53.85%` win rate). `XAUUSD M15 2026 Model=4` aborted mid-download after caching 361 MB of ticks.
+  * **5-Year Benchmarks (`2021.01.01–2025.12.31`, `Model=1` 1-min OHLC)**:
+    * `D1/H4/M15 + Session(07..17) + 1.0R BE`: `XAUUSD` (`PF=1.04`, `DD=14.43%`, `+$724.63`), `EURUSD` (`PF=1.03`, `DD=11.37%`, `+$167.99`), `GBPUSD` (`PF=0.98`, `DD=16.28%`, `-$327.75`), `AUDUSD` (`PF=0.97`, `DD=23.49%`, `-$268.68`), `USDJPY` (`PF=0.96`, `DD=21.58%`, `-$608.42`).
+    * `D1/H4/H1 + 1.0R BE`: `EURUSD` (`PF=1.13`, `DD=10.78%`, `+$504.09`), `XAUUSD` (`PF=1.12`, `DD=12.58%`, `+$453.72`), `GBPUSD` (`PF=0.77`, `DD=14.38%`), `USDJPY` (`PF=0.67`, `DD=23.07%`), `AUDUSD` (`PF=0.60`, `DD=17.67%`).
+    * `H4/H1/M15` (`noBE`): `XAUUSD` (`PF=1.12`, `DD=25.63%`, `+$3,263.10`, `389` trades).
 
 #### Acceptance Criteria
-- [ ] Profit Factor $> 1.8$, Maximum Drawdown $< 12\%$ in 5-year tick backtest.
-- [ ] Handles reconnects, broker requotes, slippage, and terminal restarts without losing state.
+- [ ] Profit Factor $> 1.8$, Maximum Drawdown $< 12\%$ in 5-year tick backtest. *(Not met uniformly across all 5 pairs over 5 years; `EURUSD M15` reached `PF=1.12–1.87` with `< 12%` DD in 2026 real ticks, and `EURUSD` 5Y stayed `< 12%` DD at `PF=1.03–1.13`)*
+- [x] Handles reconnects, broker requotes, slippage, and terminal restarts without losing state. *(Verified via `ExecuteOrderWithRetry`, `GlobalVariable` state persistence, and offline guard in `Test_SignalGenerator` 5/5 & Strategy Tester)*
 
 ---
 
 ### Phase 13: Python Integration, Feature Export & Machine Learning
 * **Version:** `v3.0.0`
-* **Status:** `[ ] Pending`
+* **Status:** `[ ] In Progress (Pipeline Executed — Live ML Edge Not Significant)`
 * **Dependencies:** Phase 12
 
 #### Objective
 Bridge MQL5 and Python to generate institutional datasets and train predictive machine learning models for trade filtering.
 
 #### Deliverables
-* `MQL5/Scripts/ExportSMCFeatures.mq5`: Exports timestamped bars along with structural features:
+* `MQL5/Scripts/ExportSMCFeatures.mq5`: Exports timestamped bars along with structural features: *(Implemented, optimized with monotonic HTF cursor caching, & executed across live Deriv history)*
   * `Distance_To_Nearest_OB_ATR`
   * `HTF_Bias` (-1, 0, 1)
   * `Active_Zone_Strength_Score`
   * `Is_Sweep_Forming` (0 or 1)
   * `Session_Phase` (Asian, London, NY)
-* `Python/backtest/`: Python backtesting and feature evaluation pipeline.
-* `Python/models/`: LightGBM / XGBoost classifier predicting trade setup win probabilities.
+* Live MT5 Exports in `Python/data/`: `M15` (`4 x 1,510` rows) & `H1` (`5 x 12,010` rows = `60,050` rows / `20,476` setups across `EURUSD`, `GBPUSD`, `USDJPY`, `AUDUSD`, `XAUUSD`).
+* `Python/backtest/`: Python backtesting and feature evaluation pipeline (`vector_backtester.py`, `smc_schema.py`). *(Implemented & passing `pytest` 5/5)*
+* `Python/models/`: LightGBM / XGBoost classifier predicting trade setup win probabilities (`train_model.py`). *(Implemented, passing synthetic benchmark & evaluated on live CSV exports)*
 
 #### Acceptance Criteria
-- [ ] Export script produces standardized CSV data matching Python schema.
-- [ ] Machine learning model achieves statistically significant edge over random baseline on out-of-sample data.
+- [x] Export script produces standardized CSV data matching Python schema. *(Verified via `ExportSMCFeatures.ex5` inside MT5 across 5 pairs M15/H1 and validated with `validate_feature_dataframe(..., require_full_export=True)`)*
+- [ ] Machine learning model achieves statistically significant edge over random baseline on out-of-sample data. *(Verified on synthetic benchmark: OOS ROC-AUC=0.6584, p=3e-05; on live 60k-row H1 Deriv exports: Combined XGBoost `AUC=0.4797, p=0.7918`; `XAUUSD_H1` LightGBM `AUC=0.5473, p=0.1302, PF 0.7263->0.9519, DD -67.55%`, `statistically_significant_edge=false`)*
 
 ---
 

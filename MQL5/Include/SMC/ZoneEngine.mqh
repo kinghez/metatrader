@@ -25,6 +25,7 @@ private:
    double               m_atrClusterMultiplier;
    double               m_zoneWidthAtrRatio;
    int                  m_minScoreToKeep;
+   int                  m_atrHandle;
 
    // Helper: Timeframe weight component (0 - 20 pts)
    int GetTimeframeScore(const ENUM_TIMEFRAMES tf)
@@ -78,7 +79,8 @@ public:
       m_timeframe(PERIOD_CURRENT),
       m_atrClusterMultiplier(1.0),
       m_zoneWidthAtrRatio(0.5),
-      m_minScoreToKeep(30)
+      m_minScoreToKeep(30),
+      m_atrHandle(INVALID_HANDLE)
    {
    }
 
@@ -92,14 +94,37 @@ public:
       m_timeframe(timeframe),
       m_atrClusterMultiplier(atrClusterMultiplier),
       m_zoneWidthAtrRatio(zoneWidthAtrRatio),
-      m_minScoreToKeep(minScore)
+      m_minScoreToKeep(minScore),
+      m_atrHandle(INVALID_HANDLE)
    {
    }
 
    // Destructor
    ~CZoneEngine()
    {
+      Release();
    }
+
+   void Release()
+   {
+      if(m_atrHandle != INVALID_HANDLE)
+      {
+         IndicatorRelease(m_atrHandle);
+         m_atrHandle = INVALID_HANDLE;
+      }
+   }
+
+   // Explicitly binds engine to target symbol and timeframe
+   void Init(const string symbol, const ENUM_TIMEFRAMES timeframe)
+   {
+      if(symbol != "")
+         m_symbol = symbol;
+      m_timeframe = timeframe;
+      Release();
+      m_atrHandle = iATR(m_symbol, m_timeframe, InpATRPeriod);
+   }
+
+   ENUM_TIMEFRAMES GetTimeframe() const { return m_timeframe; }
 
    void SetClusterMultiplier(const double mult) { m_atrClusterMultiplier = MathMax(0.2, mult); }
    void SetZoneWidthRatio(const double ratio)   { m_zoneWidthAtrRatio = MathMax(0.1, ratio); }
@@ -122,9 +147,9 @@ public:
       if(copied < 50)
          return false;
 
-      double atr = CUtilities::CalculateATR(m_symbol, m_timeframe, InpATRPeriod, 1);
-      if(atr <= 0.0)
-         atr = (rates[0].high - rates[0].low) * 2.0;
+      if(m_atrHandle == INVALID_HANDLE)
+         m_atrHandle = iATR(m_symbol, m_timeframe, InpATRPeriod);
+      double atr = CUtilities::ReadATRFromHandle(m_atrHandle, rates, copied, InpATRPeriod);
 
       double clusterTolerance = atr * m_atrClusterMultiplier;
       double defaultZoneWidth = atr * m_zoneWidthAtrRatio;
@@ -214,14 +239,19 @@ public:
          int touches = clusteredZones[z].touchCount;
          bool isMitigated = false;
          double maxDisplacement = 0.0;
-         int elapsedBars = 0;
+         int elapsedBars = -1;
 
-         // Traverse bars forward from zone creation time
+         // Traverse bars forward from zone creation time (rates is series-indexed: copied-1 oldest, 0 newest)
          for(int b = copied - 1; b >= 0; b--)
          {
             if(rates[b].time >= clusteredZones[z].creationTime)
             {
-               elapsedBars = b;
+               if(elapsedBars < 0)
+                  elapsedBars = b;
+
+               // Only evaluate subsequent bars for retest touches and mitigation
+               if(rates[b].time <= clusteredZones[z].creationTime)
+                  continue;
 
                if(clusteredZones[z].type == ZONE_DEMAND)
                {
@@ -230,11 +260,14 @@ public:
                   {
                      isMitigated = true;
                      clusteredZones[z].mitigationState = STATE_MITIGATED;
+                     break;
                   }
                   // Touch: low enters zone without closing below
                   else if(rates[b].low <= clusteredZones[z].topPrice && rates[b].low >= clusteredZones[z].bottomPrice)
                   {
                      touches++;
+                     if(clusteredZones[z].mitigationState == STATE_UNMITIGATED)
+                        clusteredZones[z].mitigationState = STATE_PARTIAL;
                      double disp = rates[b].high - clusteredZones[z].topPrice;
                      if(disp > maxDisplacement) maxDisplacement = disp;
                   }
@@ -246,17 +279,23 @@ public:
                   {
                      isMitigated = true;
                      clusteredZones[z].mitigationState = STATE_MITIGATED;
+                     break;
                   }
                   // Touch: high enters zone without closing above
                   else if(rates[b].high >= clusteredZones[z].bottomPrice && rates[b].high <= clusteredZones[z].topPrice)
                   {
                      touches++;
+                     if(clusteredZones[z].mitigationState == STATE_UNMITIGATED)
+                        clusteredZones[z].mitigationState = STATE_PARTIAL;
                      double disp = clusteredZones[z].bottomPrice - rates[b].low;
                      if(disp > maxDisplacement) maxDisplacement = disp;
                   }
                }
             }
          }
+
+         if(elapsedBars < 0)
+            elapsedBars = copied - 1;
 
          clusteredZones[z].touchCount = MathMin(touches, 6);
 
@@ -302,6 +341,43 @@ public:
                if(dist < minDistance)
                {
                   minDistance = dist;
+                  outZone = z;
+                  found = true;
+               }
+            }
+         }
+      }
+      return found;
+   }
+
+   //+------------------------------------------------------------------+
+   //| Checks whether price is currently inside an active zone          |
+   //| Pass type=ZONE_NONE to match either Supply or Demand             |
+   //+------------------------------------------------------------------+
+   bool IsPriceInZone(const CMarketData &marketData,
+                      const double price,
+                      const ENUM_ZONE_TYPE type,
+                      SZone &outZone) const
+   {
+      int bestScore = -1;
+      bool found = false;
+      int total = marketData.TotalZones();
+
+      for(int i = 0; i < total; i++)
+      {
+         SZone z;
+         if(marketData.GetZone(i, z))
+         {
+            if(z.mitigationState == STATE_MITIGATED)
+               continue;
+            if(type != ZONE_NONE && z.type != type)
+               continue;
+
+            if(price >= z.bottomPrice && price <= z.topPrice)
+            {
+               if(!found || z.strengthScore > bestScore)
+               {
+                  bestScore = z.strengthScore;
                   outZone = z;
                   found = true;
                }

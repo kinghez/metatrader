@@ -1,0 +1,97 @@
+"""Automated verification suite for IMSF Phase 13 Python schema, backtester, and ML pipeline."""
+
+from __future__ import annotations
+
+from pathlib import Path
+import numpy as np
+import pandas as pd
+import pytest
+
+from Python.backtest.vector_backtester import (
+    BacktestConfig,
+    compare_baseline_vs_ml,
+    compute_forward_outcomes,
+    run_vector_backtest,
+)
+from Python.models.train_model import train_and_evaluate
+from Python.smc_schema import (
+    PHASE13_SPEC_COLUMNS,
+    REQUIRED_EXPORT_COLUMNS,
+    generate_synthetic_smc_dataset,
+    preprocess_features,
+    validate_feature_dataframe,
+)
+
+
+def test_schema_matches_mql5_export_columns() -> None:
+    df = generate_synthetic_smc_dataset(n_bars=300, seed=7)
+    validate_feature_dataframe(df, require_full_export=True)
+    for col in PHASE13_SPEC_COLUMNS:
+        assert col in df.columns
+    assert list(df.columns) == REQUIRED_EXPORT_COLUMNS
+
+    x, y = preprocess_features(df)
+    assert len(x) == 300
+    assert y is not None and len(y) == 300
+    assert not x.isna().any().any()
+
+
+def test_minimal_schema_validation_rejects_missing_columns() -> None:
+    bad_df = pd.DataFrame({"HTF_Bias": [1, -1]})
+    with pytest.raises(ValueError, match="Missing required SMC feature columns"):
+        validate_feature_dataframe(bad_df)
+
+
+def test_vector_backtester_and_forward_labeling() -> None:
+    df = pd.DataFrame(
+        {
+            "Open": [1.1000, 1.1005, 1.1010, 1.1045, 1.1010, 1.1005, 1.0980],
+            "High": [1.1008, 1.1012, 1.1050, 1.1055, 1.1015, 1.1008, 1.0985],
+            "Low": [1.0995, 1.1000, 1.1008, 1.1040, 1.0985, 1.0980, 1.0975],
+            "Close": [1.1005, 1.1010, 1.1045, 1.1050, 1.0990, 1.0982, 1.0978],
+            "ATR": [0.0010] * 7,
+            "Setup_Direction": [1, 0, 0, -1, 0, 0, 0],
+            "Session_Phase": ["London"] * 7,
+        }
+    )
+    outcomes = compute_forward_outcomes(df, lookahead_bars=3, reward_ratio=2.0)
+    # Bar 0 buys at bar 1 open (1.1005), SL=1.09925, TP=1.1030 -> hits TP at bar 2 (high 1.1050)
+    # Bar 3 sells at bar 4 open (1.1010), SL=1.10225, TP=1.0985 -> hits TP at bar 4 (low 1.0985)
+    assert outcomes.iloc[0] == 1
+    assert outcomes.iloc[3] == 1
+
+    res = run_vector_backtest(df, config=BacktestConfig(cost_r=0.05))
+    assert res.total_trades == 2
+    assert res.wins == 2
+    assert res.win_rate == 1.0
+    assert res.final_equity > 10_000.0
+
+
+def test_lightgbm_and_xgboost_achieve_significant_oos_edge(tmp_path: Path) -> None:
+    df = generate_synthetic_smc_dataset(n_bars=3200, seed=42)
+    model, report = train_and_evaluate(
+        df=df,
+        model_type="auto",
+        train_ratio=0.70,
+        output_dir=tmp_path,
+        seed=42,
+    )
+
+    assert model is not None
+    assert (tmp_path / "smc_trade_filter.joblib").exists()
+    assert (tmp_path / "evaluation_report.json").exists()
+
+    for mtype in ("lightgbm", "xgboost"):
+        m = report["models"][mtype]
+        assert m["oos_roc_auc"] > 0.60
+        assert m["oos_binomial_p_value"] < 0.05
+        assert m["statistically_significant_edge"] is True
+        bt = m["backtest_comparison"]
+        assert bt["ml_filtered"]["profit_factor"] > bt["baseline"]["profit_factor"]
+        assert bt["ml_filtered"]["win_rate"] > bt["baseline"]["win_rate"]
+
+
+def test_compare_baseline_vs_ml_rejects_mismatched_prob_length() -> None:
+    df = generate_synthetic_smc_dataset(n_bars=50, seed=1)
+    with pytest.raises(ValueError, match="win_probs length"):
+        compare_baseline_vs_ml(df, np.array([0.5, 0.6]))

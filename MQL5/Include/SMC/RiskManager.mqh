@@ -22,24 +22,49 @@ class CRiskManager
 private:
    double               m_startingDailyBalance;
    datetime             m_currentDay;
+   bool                 m_dailyLocked;
+   ulong                m_persistenceMagic;
+   bool                 m_usePersistence;
+
+   string BuildVarName(const string suffix) const
+   {
+      return StringFormat("IMSF_RM_%I64u_%s", m_persistenceMagic, suffix);
+   }
+
+   void PersistDailyState()
+   {
+      if(!m_usePersistence)
+         return;
+      GlobalVariableSet(BuildVarName("DAY"),  (double)m_currentDay);
+      GlobalVariableSet(BuildVarName("BAL"),  m_startingDailyBalance);
+      GlobalVariableSet(BuildVarName("LOCK"), m_dailyLocked ? 1.0 : 0.0);
+   }
 
    void CheckAndResetDailyBaseline()
    {
       MqlDateTime dt;
       TimeToStruct(TimeCurrent(), dt);
-      datetime today = StringToTime(StringFormat("%04d.%02d.%02d 00:00", dt.year, dt.mon, dt.day));
+      dt.hour = 0;
+      dt.min  = 0;
+      dt.sec  = 0;
+      datetime today = StructToTime(dt);
 
       if(today != m_currentDay)
       {
-         m_currentDay = today;
+         m_currentDay           = today;
          m_startingDailyBalance = AccountInfoDouble(ACCOUNT_BALANCE);
+         m_dailyLocked          = false;
+         PersistDailyState();
       }
    }
 
 public:
    CRiskManager() :
       m_startingDailyBalance(0.0),
-      m_currentDay(0)
+      m_currentDay(0),
+      m_dailyLocked(false),
+      m_persistenceMagic(0),
+      m_usePersistence(false)
    {
       m_startingDailyBalance = AccountInfoDouble(ACCOUNT_BALANCE);
    }
@@ -47,6 +72,42 @@ public:
    ~CRiskManager()
    {
    }
+
+   // Restores or initializes persistent daily baseline & circuit-breaker lock across restarts
+   void InitPersistence(const ulong magicNumber)
+   {
+      m_persistenceMagic = magicNumber;
+      m_usePersistence   = true;
+
+      MqlDateTime dt;
+      TimeToStruct(TimeCurrent(), dt);
+      dt.hour = 0;
+      dt.min  = 0;
+      dt.sec  = 0;
+      datetime today = StructToTime(dt);
+
+      string dayVar  = BuildVarName("DAY");
+      string balVar  = BuildVarName("BAL");
+      string lockVar = BuildVarName("LOCK");
+
+      if(GlobalVariableCheck(dayVar) && (datetime)GlobalVariableGet(dayVar) == today)
+      {
+         m_currentDay = today;
+         if(GlobalVariableCheck(balVar) && GlobalVariableGet(balVar) > 0.0)
+            m_startingDailyBalance = GlobalVariableGet(balVar);
+         if(GlobalVariableCheck(lockVar))
+            m_dailyLocked = (GlobalVariableGet(lockVar) > 0.5);
+      }
+      else
+      {
+         m_currentDay           = today;
+         m_startingDailyBalance = AccountInfoDouble(ACCOUNT_BALANCE);
+         m_dailyLocked          = false;
+         PersistDailyState();
+      }
+   }
+
+   bool IsDailyLocked() const { return m_dailyLocked; }
 
    //+------------------------------------------------------------------+
    //| Calculates dynamic lot size strictly from risk % and SL distance  |
@@ -160,7 +221,10 @@ public:
    {
       CheckAndResetDailyBaseline();
 
-      // Daily Drawdown Circuit Breaker
+      // Daily Drawdown Circuit Breaker (remains locked until next calendar day once tripped)
+      if(m_dailyLocked)
+         return false;
+
       if(m_startingDailyBalance > 0.0)
       {
          double currentEquity = AccountInfoDouble(ACCOUNT_EQUITY);
@@ -168,7 +232,9 @@ public:
 
          if(dailyDrawdownPct >= maxDailyDrawdownPct)
          {
-            Print(StringFormat("[RISK ALERT] Daily loss circuit breaker breached: %.2f%% (Max: %.2f%%). Trading halted.",
+            m_dailyLocked = true;
+            PersistDailyState();
+            Print(StringFormat("[RISK ALERT] Daily loss circuit breaker breached: %.2f%% (Max: %.2f%%). Trading halted until next day.",
                                dailyDrawdownPct, maxDailyDrawdownPct));
             return false;
          }
@@ -196,9 +262,11 @@ public:
                             CTrade &trade,
                             const double atr,
                             const double breakEvenAtrMultiplier = 1.0,
-                            const double trailAtrMultiplier = 1.5)
+                            const double trailAtrMultiplier = 1.5,
+                            const bool enableBreakEven = true,
+                            const bool enableTrailing = true)
    {
-      if(atr <= 0.0) return;
+      if(atr <= 0.0 || (!enableBreakEven && !enableTrailing)) return;
 
       int digits = (int)SymbolInfoInteger(symbol, SYMBOL_DIGITS);
       double point = SymbolInfoDouble(symbol, SYMBOL_POINT);
@@ -215,25 +283,27 @@ public:
             double currentTP    = PositionGetDouble(POSITION_TP);
             double currentPrice = PositionGetDouble(POSITION_PRICE_CURRENT);
 
+            double initialRisk = (currentSL > 0.0) ? MathAbs(openPrice - currentSL) : 0.0;
+
             //--- 1. BUY Position Management
             if(posType == POSITION_TYPE_BUY)
             {
                double profitDistance = currentPrice - openPrice;
+               double breakEvenSL = NormalizeDouble(openPrice + (pipSize * 1.0), digits);
+               double beThreshold = MathMax(breakEvenAtrMultiplier * atr, (currentSL < openPrice) ? initialRisk : 0.0);
 
-               // Break-Even Condition: Profit >= 1.0 * ATR and SL still below entry
-               if(profitDistance >= (breakEvenAtrMultiplier * atr))
+               // Break-Even Condition: Profit covers >= max(ATR mult, 1.0R initial stop distance)
+               if(enableBreakEven && currentSL < breakEvenSL && profitDistance >= beThreshold)
                {
-                  double breakEvenSL = NormalizeDouble(openPrice + (pipSize * 1.0), digits); // Entry + 1 pip buffer
-                  if(currentSL < breakEvenSL)
-                  {
-                     trade.PositionModify(ticket, breakEvenSL, currentTP);
-                     Print(StringFormat("[RISK MANAGER] Ticket #%I64u moved to Break-Even (SL: %.5f)", ticket, breakEvenSL));
-                     continue;
-                  }
+                  trade.PositionModify(ticket, breakEvenSL, currentTP);
+                  Print(StringFormat("[RISK MANAGER] Ticket #%I64u moved to Break-Even (SL: %.5f)", ticket, breakEvenSL));
+                  continue;
                }
 
-               // Trailing Stop Condition: Profit >= 2.0 * ATR
-               if(profitDistance >= (trailAtrMultiplier * atr * 1.33))
+               // Trailing Stop Condition: only activate well beyond 1.5R to let 2R+ setups breathe
+               double tpDist = (currentTP > openPrice) ? (currentTP - openPrice) : 0.0;
+               double trailArm = MathMax(trailAtrMultiplier * atr * 1.5, tpDist * 0.70);
+               if(enableTrailing && profitDistance >= trailArm)
                {
                   double newSL = NormalizeDouble(currentPrice - (trailAtrMultiplier * atr), digits);
                   if(newSL > currentSL + (point * 10))
@@ -247,21 +317,21 @@ public:
             else if(posType == POSITION_TYPE_SELL)
             {
                double profitDistance = openPrice - currentPrice;
+               double breakEvenSL = NormalizeDouble(openPrice - (pipSize * 1.0), digits);
+               double beThreshold = MathMax(breakEvenAtrMultiplier * atr, (currentSL > openPrice) ? initialRisk : 0.0);
 
                // Break-Even Condition
-               if(profitDistance >= (breakEvenAtrMultiplier * atr))
+               if(enableBreakEven && (currentSL == 0.0 || currentSL > breakEvenSL) && profitDistance >= beThreshold)
                {
-                  double breakEvenSL = NormalizeDouble(openPrice - (pipSize * 1.0), digits);
-                  if(currentSL == 0.0 || currentSL > breakEvenSL)
-                  {
-                     trade.PositionModify(ticket, breakEvenSL, currentTP);
-                     Print(StringFormat("[RISK MANAGER] Ticket #%I64u moved to Break-Even (SL: %.5f)", ticket, breakEvenSL));
-                     continue;
-                  }
+                  trade.PositionModify(ticket, breakEvenSL, currentTP);
+                  Print(StringFormat("[RISK MANAGER] Ticket #%I64u moved to Break-Even (SL: %.5f)", ticket, breakEvenSL));
+                  continue;
                }
 
                // Trailing Stop Condition
-               if(profitDistance >= (trailAtrMultiplier * atr * 1.33))
+               double tpDist = (currentTP > 0.0 && currentTP < openPrice) ? (openPrice - currentTP) : 0.0;
+               double trailArm = MathMax(trailAtrMultiplier * atr * 1.5, tpDist * 0.70);
+               if(enableTrailing && profitDistance >= trailArm)
                {
                   double newSL = NormalizeDouble(currentPrice + (trailAtrMultiplier * atr), digits);
                   if(currentSL == 0.0 || newSL < currentSL - (point * 10))
@@ -273,6 +343,98 @@ public:
             }
          }
       }
+   }
+
+   //+------------------------------------------------------------------+
+   //| Validates SL/TP against broker StopsLevel & normalizes precision |
+   //+------------------------------------------------------------------+
+   bool ValidateTradeStops(const string symbol,
+                           const bool isBuy,
+                           const double entryPrice,
+                           double &sl,
+                           double &tp) const
+   {
+      int digits     = (int)SymbolInfoInteger(symbol, SYMBOL_DIGITS);
+      double point   = SymbolInfoDouble(symbol, SYMBOL_POINT);
+      long stopsLvl  = SymbolInfoInteger(symbol, SYMBOL_TRADE_STOPS_LEVEL);
+      double minDist = MathMax((double)stopsLvl * point, point * 5.0);
+
+      sl = NormalizeDouble(sl, digits);
+      tp = NormalizeDouble(tp, digits);
+
+      if(isBuy)
+      {
+         if(sl >= (entryPrice - minDist) || tp <= (entryPrice + minDist))
+            return false;
+      }
+      else
+      {
+         if(sl <= (entryPrice + minDist) || tp >= (entryPrice - minDist))
+            return false;
+      }
+
+      return true;
+   }
+
+   //+------------------------------------------------------------------+
+   //| Resilient Order Execution with Requote / Slippage Retry Loop     |
+   //+------------------------------------------------------------------+
+   bool ExecuteOrderWithRetry(CTrade &trade,
+                              const string symbol,
+                              const bool isBuy,
+                              const double lots,
+                              const double sl,
+                              const double tp,
+                              const string comment,
+                              const int maxRetries = 3,
+                              const int slippagePoints = 15) const
+   {
+      if(lots <= 0.0)
+         return false;
+
+      trade.SetDeviationInPoints((ulong)MathMax(1, slippagePoints));
+      bool isTester = (MQLInfoInteger(MQL_TESTER) != 0 || MQLInfoInteger(MQL_OPTIMIZATION) != 0);
+
+      for(int attempt = 1; attempt <= MathMax(1, maxRetries); attempt++)
+      {
+         MqlTick tick;
+         if(!SymbolInfoTick(symbol, tick))
+            continue;
+
+         double execPrice = isBuy ? tick.ask : tick.bid;
+         double normSL = sl;
+         double normTP = tp;
+         if(!ValidateTradeStops(symbol, isBuy, execPrice, normSL, normTP))
+         {
+            Print(StringFormat("[EXECUTION SKIP] Invalid broker stop distances (Price=%.5f, SL=%.5f, TP=%.5f).",
+                               execPrice, normSL, normTP));
+            return false;
+         }
+
+         bool ok = isBuy ? trade.Buy(lots, symbol, execPrice, normSL, normTP, comment)
+                         : trade.Sell(lots, symbol, execPrice, normSL, normTP, comment);
+
+         if(ok)
+            return true;
+
+         uint retcode = trade.ResultRetcode();
+         bool transient = (retcode == TRADE_RETCODE_REQUOTE ||
+                           retcode == TRADE_RETCODE_PRICE_CHANGED ||
+                           retcode == TRADE_RETCODE_PRICE_OFF ||
+                           retcode == TRADE_RETCODE_TIMEOUT ||
+                           retcode == TRADE_RETCODE_CONNECTION);
+
+         Print(StringFormat("[EXECUTION RETRY %d/%d] Retcode=%u (%s)",
+                            attempt, maxRetries, retcode, trade.ResultRetcodeDescription()));
+
+         if(!transient)
+            return false;
+
+         if(!isTester && attempt < maxRetries)
+            Sleep(100);
+      }
+
+      return false;
    }
 
    //+------------------------------------------------------------------+

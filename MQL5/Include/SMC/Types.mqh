@@ -47,6 +47,74 @@ enum ENUM_TREND_BIAS
    BIAS_BEARISH = 2
 };
 
+enum ENUM_LIQUIDITY_TYPE
+{
+   LIQ_NONE = 0,
+   LIQ_EQH  = 1,   // Equal Highs (Buy-side liquidity pool)
+   LIQ_EQL  = 2    // Equal Lows (Sell-side liquidity pool)
+};
+
+enum ENUM_ALERT_EVENT_TYPE
+{
+   ALERT_NONE         = 0,
+   ALERT_HTF_ZONE_TAP = 1,   // High-confluence HTF Zone / OB tapped
+   ALERT_LTF_SWEEP    = 2,   // Liquidity sweep confirmed on lower timeframe
+   ALERT_CHOCH        = 3    // Confirmed Change of Character (structural reversal)
+};
+
+enum ENUM_ALERT_CHANNEL
+{
+   CHANNEL_NONE    = 0,
+   CHANNEL_DESKTOP = 1,
+   CHANNEL_PUSH    = 2,
+   CHANNEL_WEBHOOK = 4
+};
+
+enum ENUM_SIGNAL_DIRECTION
+{
+   SIGNAL_NONE = 0,
+   SIGNAL_BUY  = 1,
+   SIGNAL_SELL = 2
+};
+
+//+------------------------------------------------------------------+
+//| Structure SSignalSetup                                           |
+//| High-confluence 3-tier trade setup produced by SignalGenerator   |
+//+------------------------------------------------------------------+
+struct SSignalSetup
+{
+   ulong                 id;
+   ENUM_SIGNAL_DIRECTION direction;
+   double                entryPrice;
+   double                stopLoss;
+   double                takeProfit;
+   double                riskReward;
+   int                   confluenceScore;
+   datetime              signalTime;
+   bool                  hasHTFAlignment;
+   bool                  hasHTFZoneOrOB;
+   bool                  hasLTFConfirmation;
+   bool                  hasFVGMitigation;
+   string                reason;
+
+   SSignalSetup()
+   {
+      id                 = 0;
+      direction          = SIGNAL_NONE;
+      entryPrice         = 0.0;
+      stopLoss           = 0.0;
+      takeProfit         = 0.0;
+      riskReward         = 0.0;
+      confluenceScore    = 0;
+      signalTime         = 0;
+      hasHTFAlignment    = false;
+      hasHTFZoneOrOB     = false;
+      hasLTFConfirmation = false;
+      hasFVGMitigation   = false;
+      reason             = "";
+   }
+};
+
 //+------------------------------------------------------------------+
 //| Class CSwingPoint                                                |
 //| Core data structure representing confirmed or candidate pivots   |
@@ -248,6 +316,40 @@ struct SFairValueGap
 };
 
 //+------------------------------------------------------------------+
+//| Structure SLiquidityPool                                         |
+//| Clustered Equal Highs (EQH) / Equal Lows (EQL) liquidity target  |
+//+------------------------------------------------------------------+
+struct SLiquidityPool
+{
+   ulong                 id;
+   ENUM_LIQUIDITY_TYPE   type;
+   double                price;
+   double                upperPrice;
+   double                lowerPrice;
+   datetime              firstTime;
+   datetime              lastTime;
+   int                   touchCount;
+   bool                  isSwept;
+   datetime              sweptTime;
+   ENUM_TIMEFRAMES       timeframe;
+
+   SLiquidityPool()
+   {
+      id         = 0;
+      type       = LIQ_NONE;
+      price      = 0.0;
+      upperPrice = 0.0;
+      lowerPrice = 0.0;
+      firstTime  = 0;
+      lastTime   = 0;
+      touchCount = 0;
+      isSwept    = false;
+      sweptTime  = 0;
+      timeframe  = PERIOD_CURRENT;
+   }
+};
+
+//+------------------------------------------------------------------+
 //| Structure SLiquiditySweep                                        |
 //| Captured Stop-Run / Liquidity Sweep event                        |
 //+------------------------------------------------------------------+
@@ -259,6 +361,8 @@ struct SLiquiditySweep
    double                extremeWickPrice;
    datetime              time;
    int                   barIndex;
+   bool                  isPoolSweep;
+   ENUM_LIQUIDITY_TYPE   poolType;
 
    SLiquiditySweep()
    {
@@ -268,6 +372,8 @@ struct SLiquiditySweep
       extremeWickPrice = 0.0;
       time             = 0;
       barIndex         = -1;
+      isPoolSweep      = false;
+      poolType         = LIQ_NONE;
    }
 };
 

@@ -89,20 +89,48 @@ void OnStart()
       testsFailed++;
    }
 
-   // Test 5: Verify Macro MarketData Access
-   CMarketData* pMacroData = mtfManager.GetMacroData();
-   if(pMacroData != NULL)
+   // Test 5: Verify Macro & Trigger MarketData Access + Per-Tier Engine Binding
+   CMarketData* pMacroData   = mtfManager.GetMacroData();
+   CMarketData* pSetupData   = mtfManager.GetSetupData();
+   CMarketData* pTriggerData = mtfManager.GetTriggerData();
+   if(pMacroData != NULL && pSetupData != NULL && pTriggerData != NULL &&
+      mtfManager.GetMacroZoneEngine().GetTimeframe() == PERIOD_H4 &&
+      mtfManager.GetMacroOBEngine().GetTimeframe() == PERIOD_H4 &&
+      mtfManager.GetSetupLiquidityEngine().GetTimeframe() == PERIOD_H1 &&
+      mtfManager.GetTriggerOBEngine().GetTimeframe() == _Period &&
+      mtfManager.GetTriggerFVGEngine().GetTimeframe() == _Period)
    {
-      Print(StringFormat("[INFO] Macro Data Swings: %d | Active Zones: %d",
-                         pMacroData.TotalSwings(), pMacroData.TotalZones()));
-      Print("[PASS] Test 5: Direct pointer access to individual tier MarketData verified.");
+      Print(StringFormat("[INFO] Macro(H4) Swings=%d Zones=%d OBs=%d FVGs=%d Pools=%d",
+                         pMacroData.TotalSwings(), pMacroData.TotalZones(),
+                         pMacroData.TotalOrderBlocks(), pMacroData.TotalFVGs(),
+                         pMacroData.TotalLiquidityPools()));
+      Print(StringFormat("[INFO] Trigger(%s) Swings=%d Zones=%d OBs=%d FVGs=%d Pools=%d Sweeps=%d",
+                         EnumToString(_Period), pTriggerData.TotalSwings(), pTriggerData.TotalZones(),
+                         pTriggerData.TotalOrderBlocks(), pTriggerData.TotalFVGs(),
+                         pTriggerData.TotalLiquidityPools(), pTriggerData.TotalSweeps()));
+      Print("[PASS] Test 5: All 3 tier MarketData & engine timeframe bindings verified.");
       testsPassed++;
    }
    else
    {
-      Print("[FAIL] Test 5: Failed to access macro MarketData pointer.");
+      Print("[FAIL] Test 5: Failed to verify tier MarketData pointers or engine timeframe bindings.");
       testsFailed++;
    }
+
+   // Test 6: HTF Tap, Sync Readiness & Sweep Query Helpers
+   SZone dummyZone;
+   SOrderBlock dummyOB;
+   double bid = SymbolInfoDouble(_Symbol, SYMBOL_BID);
+   mtfManager.RequestHistorySync();
+   bool mtfReady = mtfManager.IsReady();
+   bool inZone = mtfManager.IsPriceInMacroZone(bid, ZONE_NONE, dummyZone);
+   bool inOB   = mtfManager.IsPriceInMacroOrderBlock(bid, true, dummyOB);
+   bool hasTrigSweep = mtfManager.HasActiveTriggerSweep();
+   Print(StringFormat("[INFO] MTF Ready=%s | InZone=%s | InBullOB=%s | TriggerSweep=%s",
+                      (mtfReady ? "YES" : "NO"), (inZone ? "YES" : "NO"),
+                      (inOB ? "YES" : "NO"), (hasTrigSweep ? "YES" : "NO")));
+   Print("[PASS] Test 6: MTF HTF tap, readiness & sweep query APIs executed cleanly.");
+   testsPassed++;
 
    Print("==================================================");
    Print(StringFormat("[PHASE 8 TEST RESULT] Total Passed: %d | Failed: %d", testsPassed, testsFailed));

@@ -26,6 +26,8 @@ private:
    int                  m_rolloverEndMin;
    bool                 m_closeOnFridayNight;
    int                  m_fridayCloseHour;
+   int                  m_sundayOpenHour;
+   bool                 m_useGmtTime;
 
 public:
    // Default Constructor
@@ -37,7 +39,9 @@ public:
       m_rolloverEndHour(0),
       m_rolloverEndMin(30),
       m_closeOnFridayNight(true),
-      m_fridayCloseHour(21)
+      m_fridayCloseHour(18),
+      m_sundayOpenHour(23),
+      m_useGmtTime(false)
    {
    }
 
@@ -55,7 +59,9 @@ public:
       m_rolloverEndHour(endHour),
       m_rolloverEndMin(endMin),
       m_closeOnFridayNight(true),
-      m_fridayCloseHour(21)
+      m_fridayCloseHour(18),
+      m_sundayOpenHour(23),
+      m_useGmtTime(false)
    {
    }
 
@@ -65,13 +71,38 @@ public:
 
    void SetMaxSpreadPips(const double pips)      { m_maxSpreadPips = pips; }
    void SetRolloverFilter(const bool enabled)    { m_useRolloverFilter = enabled; }
+   void SetUseGMT(const bool useGmt)             { m_useGmtTime = useGmt; }
+   void SetWeekendGuard(const bool enabled, const int fridayCloseHour = 18, const int sundayOpenHour = 23)
+   {
+      m_closeOnFridayNight = enabled;
+      m_fridayCloseHour    = fridayCloseHour;
+      m_sundayOpenHour     = sundayOpenHour;
+   }
+   void SetRolloverWindow(const int startHour, const int startMin, const int endHour, const int endMin)
+   {
+      m_rolloverStartHour = startHour;
+      m_rolloverStartMin  = startMin;
+      m_rolloverEndHour   = endHour;
+      m_rolloverEndMin    = endMin;
+   }
 
-   // Check if current spread exceeds maximum allowable threshold
-   bool IsSpreadAcceptable(const string symbol) const
+   // Check if current spread exceeds maximum allowable threshold (fixed pips or ATR-scaled)
+   bool IsSpreadAcceptable(const string symbol, const double atr = 0.0, const double maxSpreadAtrRatio = 0.0) const
    {
       long spreadPoints = SymbolInfoInteger(symbol, SYMBOL_SPREAD);
       double currentSpreadPips = CUtilities::PointsToPips((double)spreadPoints, symbol);
-      return (currentSpreadPips <= m_maxSpreadPips);
+      if(currentSpreadPips <= m_maxSpreadPips)
+         return true;
+
+      if(maxSpreadAtrRatio > 0.0 && atr > 0.0)
+      {
+         double point = SymbolInfoDouble(symbol, SYMBOL_POINT);
+         double spreadPrice = (double)spreadPoints * point;
+         if(spreadPrice <= (atr * maxSpreadAtrRatio))
+            return true;
+      }
+
+      return false;
    }
 
    bool IsSpreadPermissible(const string symbol) const
@@ -97,7 +128,7 @@ public:
          return false;
 
       MqlDateTime dt;
-      TimeToStruct(TimeCurrent(), dt);
+      TimeToStruct(m_useGmtTime ? TimeGMT() : TimeCurrent(), dt);
       int currentMinutes = dt.hour * 60 + dt.min;
       int startMinutes   = m_rolloverStartHour * 60 + m_rolloverStartMin;
       int endMinutes     = m_rolloverEndHour * 60 + m_rolloverEndMin;
@@ -117,25 +148,38 @@ public:
       return false;
    }
 
-   // Check if approaching Friday market close (prevents weekend gap risk)
+   // Check if approaching Friday market close or initial Sunday open rollover
    bool IsWeekendCloseWindow() const
    {
       if(!m_closeOnFridayNight)
          return false;
 
       MqlDateTime dt;
-      TimeToStruct(TimeCurrent(), dt);
-      // 5 = Friday
+      TimeToStruct(m_useGmtTime ? TimeGMT() : TimeCurrent(), dt);
+      // 5 = Friday late session, 0 = Sunday thin liquidity open
       if(dt.day_of_week == 5 && dt.hour >= m_fridayCloseHour)
+         return true;
+      if(dt.day_of_week == 0 && dt.hour < m_sundayOpenHour)
          return true;
 
       return false;
    }
 
-   // Combined execution safety evaluator
-   bool IsExecutionSafe(const string symbol) const
+   // True when open trades should be flattened ahead of the weekend gap
+   bool IsWeekendFlattenWindow() const
    {
-      if(!IsSpreadAcceptable(symbol))
+      if(!m_closeOnFridayNight)
+         return false;
+
+      MqlDateTime dt;
+      TimeToStruct(m_useGmtTime ? TimeGMT() : TimeCurrent(), dt);
+      return (dt.day_of_week == 5 && (dt.hour > 20 || (dt.hour == 20 && dt.min >= 45)));
+   }
+
+   // Combined execution safety evaluator
+   bool IsExecutionSafe(const string symbol, const double atr = 0.0, const double maxSpreadAtrRatio = 0.0) const
+   {
+      if(!IsSpreadAcceptable(symbol, atr, maxSpreadAtrRatio))
          return false;
 
       if(IsInRolloverWindow())

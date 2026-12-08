@@ -22,25 +22,50 @@ private:
    string               m_symbol;
    ENUM_TIMEFRAMES      m_timeframe;
    double               m_minGapAtrRatio;
+   int                  m_atrHandle;
 
 public:
    CFVGEngine() :
       m_symbol(_Symbol),
       m_timeframe(PERIOD_CURRENT),
-      m_minGapAtrRatio(0.35)
+      m_minGapAtrRatio(0.35),
+      m_atrHandle(INVALID_HANDLE)
    {
    }
 
    CFVGEngine(const string symbol, const ENUM_TIMEFRAMES timeframe, const double minGapRatio = 0.35) :
       m_symbol(symbol),
       m_timeframe(timeframe),
-      m_minGapAtrRatio(minGapRatio)
+      m_minGapAtrRatio(minGapRatio),
+      m_atrHandle(INVALID_HANDLE)
    {
    }
 
    ~CFVGEngine()
    {
+      Release();
    }
+
+   void Release()
+   {
+      if(m_atrHandle != INVALID_HANDLE)
+      {
+         IndicatorRelease(m_atrHandle);
+         m_atrHandle = INVALID_HANDLE;
+      }
+   }
+
+   // Explicitly binds engine to target symbol and timeframe
+   void Init(const string symbol, const ENUM_TIMEFRAMES timeframe)
+   {
+      if(symbol != "")
+         m_symbol = symbol;
+      m_timeframe = timeframe;
+      Release();
+      m_atrHandle = iATR(m_symbol, m_timeframe, InpATRPeriod);
+   }
+
+   ENUM_TIMEFRAMES GetTimeframe() const { return m_timeframe; }
 
    void SetMinGapAtrRatio(const double ratio) { m_minGapAtrRatio = MathMax(0.1, ratio); }
 
@@ -57,9 +82,9 @@ public:
       if(copied < 15)
          return false;
 
-      double atr = CUtilities::CalculateATR(m_symbol, m_timeframe, InpATRPeriod, 1);
-      if(atr <= 0.0)
-         atr = (rates[0].high - rates[0].low) * 2.0;
+      if(m_atrHandle == INVALID_HANDLE)
+         m_atrHandle = iATR(m_symbol, m_timeframe, InpATRPeriod);
+      double atr = CUtilities::ReadATRFromHandle(m_atrHandle, rates, copied, InpATRPeriod);
 
       double minGapSize = atr * m_minGapAtrRatio;
 

@@ -120,6 +120,18 @@ public:
       return (m_atrHandle != INVALID_HANDLE);
    }
 
+   // Explicitly binds detector to symbol and timeframe (including PERIOD_CURRENT) and reinitializes ATR
+   bool SetContext(const string symbol, const ENUM_TIMEFRAMES timeframe)
+   {
+      if(symbol != "")
+         m_symbol = symbol;
+      m_timeframe = timeframe;
+
+      Release();
+      m_atrHandle = iATR(m_symbol, m_timeframe, m_atrPeriod);
+      return (m_atrHandle != INVALID_HANDLE);
+   }
+
    void Release()
    {
       if(m_atrHandle != INVALID_HANDLE)
@@ -127,6 +139,18 @@ public:
          IndicatorRelease(m_atrHandle);
          m_atrHandle = INVALID_HANDLE;
       }
+   }
+
+   // True once symbol history is synchronized and the ATR buffer is calculated
+   bool IsReady() const
+   {
+      if(MQLInfoInteger(MQL_TESTER) == 0 && !SeriesInfoInteger(m_symbol, m_timeframe, SERIES_SYNCHRONIZED))
+         return false;
+      if(Bars(m_symbol, m_timeframe) < (m_leftBars + m_rightBars + 10))
+         return false;
+      if(m_atrHandle == INVALID_HANDLE)
+         return false;
+      return (BarsCalculated(m_atrHandle) >= (m_atrPeriod + 1));
    }
 
    // Dynamic Configuration Setters
@@ -155,7 +179,10 @@ public:
       if(m_atrHandle == INVALID_HANDLE)
          Init(m_symbol, m_timeframe);
 
-      bool hasAtr = (CopyBuffer(m_atrHandle, 0, 0, copied, atrValues) > 0);
+      bool hasAtr = (m_atrHandle != INVALID_HANDLE &&
+                     BarsCalculated(m_atrHandle) > (m_rightBars + 1) &&
+                     CopyBuffer(m_atrHandle, 0, 0, copied, atrValues) > 0);
+      double fallbackAtr = CUtilities::CalculateATRFromRates(rates, copied, m_atrPeriod);
 
       marketData.ClearSwings();
 
@@ -168,7 +195,11 @@ public:
 
       for(int i = startBar; i >= endBar; i--)
       {
-         double currentAtr = hasAtr ? atrValues[i] : (rates[i].high - rates[i].low);
+         double currentAtr = fallbackAtr;
+         if(hasAtr && atrValues[i] > 0.0 && atrValues[i] != EMPTY_VALUE && MathIsValidNumber(atrValues[i]))
+            currentAtr = atrValues[i];
+         if(currentAtr <= 0.0)
+            currentAtr = rates[i].high - rates[i].low;
 
          //--- Check Candidate Swing High
          bool isHigh = true;
@@ -275,10 +306,9 @@ private:
       }
 
       // Case 1: Same type consecutive swing (Consecutive Highs or Consecutive Lows)
+      // Merge to the more extreme pivot so confirmed swings preserve strict High <-> Low alternation
       if(lastSwing.SwingType() == swingType)
       {
-         int barDistance = MathAbs(lastSwing.BarIndex() - barIndex);
-
          if(swingType == SWING_HIGH)
          {
             // Update to higher high if within cluster or more extreme

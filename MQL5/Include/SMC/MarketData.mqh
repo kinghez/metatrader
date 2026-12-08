@@ -29,6 +29,12 @@ private:
    SFairValueGap        m_fvgs[];         // Array of fair value gaps
    int                  m_fvgCount;
 
+   SLiquidityPool       m_liquidityPools[]; // Array of Equal High/Low liquidity pools
+   int                  m_liqPoolCount;
+
+   SLiquiditySweep      m_sweeps[];         // Array of detected liquidity sweeps
+   int                  m_sweepCount;
+
    ENUM_TREND_BIAS      m_currentBias;    // Current overall trend bias
 
    // Internal capacity manager for swing pointers
@@ -49,12 +55,16 @@ public:
       m_zoneCount(0),
       m_obCount(0),
       m_fvgCount(0),
+      m_liqPoolCount(0),
+      m_sweepCount(0),
       m_currentBias(BIAS_NEUTRAL)
    {
       ArrayResize(m_swings, 0);
       ArrayResize(m_zones, 0);
       ArrayResize(m_orderBlocks, 0);
       ArrayResize(m_fvgs, 0);
+      ArrayResize(m_liquidityPools, 0);
+      ArrayResize(m_sweeps, 0);
    }
 
    // Destructor - Clean up all dynamic memory
@@ -228,6 +238,81 @@ public:
    }
 
    //+------------------------------------------------------------------+
+   //| Liquidity Pools (EQH / EQL) Management                           |
+   //+------------------------------------------------------------------+
+   bool AddLiquidityPool(const SLiquidityPool &pool)
+   {
+      m_liqPoolCount++;
+      ArrayResize(m_liquidityPools, m_liqPoolCount);
+      m_liquidityPools[m_liqPoolCount - 1] = pool;
+      return true;
+   }
+
+   int TotalLiquidityPools() const { return m_liqPoolCount; }
+
+   bool GetLiquidityPool(const int index, SLiquidityPool &outPool) const
+   {
+      if(index < 0 || index >= m_liqPoolCount)
+         return false;
+      outPool = m_liquidityPools[index];
+      return true;
+   }
+
+   bool SetLiquidityPool(const int index, const SLiquidityPool &pool)
+   {
+      if(index < 0 || index >= m_liqPoolCount)
+         return false;
+      m_liquidityPools[index] = pool;
+      return true;
+   }
+
+   void ClearLiquidityPools()
+   {
+      m_liqPoolCount = 0;
+      ArrayResize(m_liquidityPools, 0);
+   }
+
+   //+------------------------------------------------------------------+
+   //| Liquidity Sweeps Management                                      |
+   //+------------------------------------------------------------------+
+   bool AddSweep(const SLiquiditySweep &sweep)
+   {
+      m_sweepCount++;
+      ArrayResize(m_sweeps, m_sweepCount);
+      m_sweeps[m_sweepCount - 1] = sweep;
+      return true;
+   }
+
+   int TotalSweeps() const { return m_sweepCount; }
+
+   bool GetSweep(const int index, SLiquiditySweep &outSweep) const
+   {
+      if(index < 0 || index >= m_sweepCount)
+         return false;
+      outSweep = m_sweeps[index];
+      return true;
+   }
+
+   bool GetLatestSweep(SLiquiditySweep &outSweep) const
+   {
+      if(m_sweepCount <= 0)
+         return false;
+      outSweep = m_sweeps[0];
+      for(int i = 1; i < m_sweepCount; i++)
+      {
+         if(m_sweeps[i].time > outSweep.time)
+            outSweep = m_sweeps[i];
+      }
+      return true;
+   }
+
+   void ClearSweeps()
+   {
+      m_sweepCount = 0;
+      ArrayResize(m_sweeps, 0);
+   }
+
+   //+------------------------------------------------------------------+
    //| Trend Bias Management                                            |
    //+------------------------------------------------------------------+
    void SetTrendBias(const ENUM_TREND_BIAS bias) { m_currentBias = bias; }
@@ -240,10 +325,10 @@ public:
    {
       ClearSwings();
       ClearZones();
-      m_obCount = 0;
-      ArrayResize(m_orderBlocks, 0);
-      m_fvgCount = 0;
-      ArrayResize(m_fvgs, 0);
+      ClearOrderBlocks();
+      ClearFVGs();
+      ClearLiquidityPools();
+      ClearSweeps();
       m_currentBias = BIAS_NEUTRAL;
    }
 };
