@@ -96,25 +96,25 @@ The ML filter acts as a **probabilistic quality gate** trained offline on histor
 
 ### A. Training & Direct MQL5 Compilation (`Python/`)
 1. **Causal Feature Export (`MQL5/Scripts/ExportSMCFeatures.mq5`):**
-   - Scans `~99,549` historical `M15` bars per symbol (`EURUSD`, `GBPUSD`, `USDJPY`, `XAUUSD`) using strictly causal bar-close HTF sync and exact `CSignalGenerator::EvaluateSetupFromData` logic.
-   - Each candidate trade setup (`Setup_Direction != 0`) is labeled `Target_Win_2R = 1` if its structural TP hits before SL within `72` forward bars, or `0` otherwise.
+   - Scans up to `200,020` historical `M15` bars per symbol (`2018–2026`; `172,321–172,323` on `USDJPY`) using strictly causal bar-close HTF sync and exact `CSignalGenerator::EvaluateSetupFromData` + `CRiskManager` exit-parity rules (Limit Retest, Partial TP, Delayed Break-Even).
+   - Each candidate trade setup (`Setup_Direction != 0`) records continuous `Realized_R` outcomes over up to `96` forward bars alongside binary `Target_Win_2R`.
 2. **Chronological Walk-Forward Training (`Python/models/train_model.py`):**
    - Setups are sorted chronologically (`Epoch`), keeping **zero future leakage**: the model trains on the **first 70%** of setups (`split_idx`), leaving the final **30%** completely unseen out-of-sample (OOS).
-   - Trains regularized depth-3 **LightGBM** (`num_leaves=7, min_child_samples=25, lr=0.03, reg_alpha=1.0, reg_lambda=2.0`) and **XGBoost** (`max_depth=3, min_child_weight=10, lr=0.03`) models.
-   - Calibrates probability thresholds using internal `TimeSeriesSplit` out-of-fold (OOF) predictions on the training split only, selecting the cutoff maximizing a sample-weighted expectancy proxy `(WR * 2.0 - (1 - WR)) * sqrt(count)`.
+   - Trains regularized depth-3 **LightGBM** (`num_leaves=7, min_child_samples=25, lr=0.03, reg_alpha=1.0, reg_lambda=2.0`) and **XGBoost** (`max_depth=3, min_child_weight=10, lr=0.03`) models on exit-parity cohorts (`smc_v3_xaulim` for `XAUUSD`, `smc_v3_fxptp` for FX pairs).
+   - Calibrates probability thresholds using internal `TimeSeriesSplit` out-of-fold (OOF) predictions on the training split only, maximizing `mean(Realized_R - cost) * sqrt(count)`.
    - Selects whichever architecture achieves higher OOS ROC-AUC per symbol.
 3. **Zero-Dependency Tree Export (`Python/models/export_mql5.py`):**
    - Extracts LightGBM trees via `booster_.dump_model()` (evaluating `double <= thresh`) and XGBoost trees via `save_raw(raw_format="json")` (converting bracketed `base_score` to log-odds `base_margin` and evaluating `float32 < float32` identically to XGBoost internals).
-   - Emits static const node arrays into [MQL5/Include/SMC/MLFilter.mqh](MQL5/Include/SMC/MLFilter.mqh), verified in `Tests/Test_MLFilter.mq5` to match Python `predict_proba()` within **`5.85e-8`** (`EURUSD` XGBoost) and **`5.91e-12`** (`GBPUSD` LightGBM).
+   - Emits static const node arrays into [MQL5/Include/SMC/MLFilter.mqh](MQL5/Include/SMC/MLFilter.mqh), verified in `Tests/Test_MLFilter.mq5` to match Python `predict_proba()` within `< 1e-5` (max tree parity diff `<= 2.3e-7` across all exported models: `EURUSD` LightGBM and `GBPUSD` XGBoost).
 
 #### Embedded Symbol Routing & Thresholds (`MLFilter.mqh`)
 | Symbol Match | Exported Model | Calibrated Threshold | Training Cutoff (OOS Starts After) |
 | :--- | :--- | :--- | :--- |
-| `EURUSD` | `XGBoost` (120 trees, 448 nodes) | `0.3000` | `2025-07-11` |
-| `GBPUSD` | `LightGBM` (120 trees) | `0.4500` | `2024-09-27` |
-| `USDJPY` | `LightGBM` (120 trees) | `0.3200` | `2024-10-10` |
-| `XAUUSD` | `LightGBM` (120 trees) | `0.3500` | `2025-09-24` |
-| Fallback (`DEFAULT`) | `XGBoost` (Combined 4 pairs) | `0.3900` | Combined 70% split |
+| `EURUSD` | `LightGBM` (120 trees, 1116 nodes) | `0.3500` | `2024-08-21` |
+| `GBPUSD` | `XGBoost` (120 trees, 754 nodes) | `0.3300` | `2024-06-24` |
+| `USDJPY` | `XGBoost` (120 trees, 408 nodes) | `0.3000` | `2024-11-22` |
+| `XAUUSD` | `XGBoost` (120 trees, 968 nodes) | `0.4200` | `2024-05-21` |
+| Fallback (`DEFAULT`) | `XGBoost` (Combined 4 pairs, 1402 nodes) | `0.3700` | `2024-07-26` |
 
 ### B. The 21 Features Extracted Live (`BuildFeatureVector` & `smc_schema.py`)
 Whenever `InpUseMLFilter = true` and `CSignalGenerator` approves a setup, `CMLFilter::BuildFeatureVector` computes 21 numerical features from the closed Trigger bar (`bar 1`) and active MTF snapshots:
