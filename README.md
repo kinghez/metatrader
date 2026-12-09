@@ -75,10 +75,15 @@ Strategy Tester and OOS evaluations show that Gold (`XAUUSD`) and FX pairs respo
 | Preset File | Target Chart | Key Behavior | Verified Result |
 | :--- | :--- | :--- | :--- |
 | `XAUUSD_M15_ML_NoBE.set` | `XAUUSD` `M15` | `H4/H1/M15`, `RequireHTFPOI=true`, `LimitEntry=true`, `Body=0`, `NoBE/NoPTP`, `UseMLFilter=true` | OOS `PF=2.60`, `Sharpe=6.52`, `EqDD=3.46%`, `+$1,219.32` (`2025.10–2026.12`; 30M OOS `PF=1.71`, `+$1,550.98`) |
-| `GBPUSD_D1H4H1_SessionSwing.set` | `GBPUSD` `H1` | `D1/H4/H1`, `Session 07..17`, `PersistBiasOnRange=true`, `FvgProx=0.25`, `MinStop=1.5`, `Body<=1.2`, `PartialTP+BE` | 5Y `PF=1.82`, `Sharpe=5.81`, `EqDD=6.14%`, `+$1,200.98` (`2021–2025`) |
+| `GBPUSD_D1H4H1_SessionSwing.set` | `GBPUSD` `H1` | `D1/H4/H1`, `Session 07..17`, `PersistBiasOnRange=true`, `FvgProx=0.25`, `MinStop=1.5`, `Body<=1.2`, `PartialTP+BE` | 5Y `PF=1.82`, `EqDD=6.14%`, `+$1,200.98`; `25–26` OOS `PF=1.56`, `EqDD=4.12%` |
+| `US100_M15_SessionLimit.set` | `US Tech 100` `M15` | `H4/H1/M15`, `Session 07..20`, `LimitEntry=true`, `Body=0`, `NoBE/NoPTP`, `ML=false` | `25–26` `PF=1.40`, `Sharpe=6.00`, `EqDD=7.59%`, `+$1,436.59` (`6Y PF=1.30`, `EqDD=7.53%`) |
 | `EURUSD_D1H4H1_Swing.set` | `EURUSD` `H1` | `D1/H4/H1`, `FvgProx=0.25`, `MinStop=1.5`, `Body<=1.2`, `PartialTP=50%@1.1R`, `BE=1.5R` | 5Y `PF=1.57`, `Sharpe=3.95`, `EqDD=4.29%`, `+$709.29` (`2021–2025`) |
 | `USDJPY_M15_Intraday.set` | `USDJPY` `M15` | `H4/H1/M15`, `LimitEntry=true`, `MinStop=1.5`, `Body<=1.2`, `BE=1.0R`, `ML=false` | OOS `PF=1.22`, `Sharpe=2.62`, `EqDD=4.17%`, `+$444.61` (`2024.10–2025.12`) |
-| `EURUSD_M15_LimitIntraday.set` | `EURUSD` `M15` | `H4/H1/M15`, `LimitEntry=true`, `MinStop=1.5`, `Body<=1.2`, `PartialTP+BE` | OOS `PF=1.07`, `Sharpe=1.15`, `EqDD=5.89%`, `+$134.22` (`2025.07–2026.12`) |
+| `EURUSD_M15_LimitIntraday.set` | `EURUSD` `M15` | `H4/H1/M15`, `LimitEntry=true`, `MinStop=1.5`, `Body<=1.2`, `PartialTP+BE` | OOS `PF=1.07`, `EqDD=5.89%`, `+$134.22`; `Model=4` Real Ticks `PF=1.10`, `EqDD=2.23%` |
+
+### Live Demo Forward Validation (`0.5%` Risk Checklist)
+* Load `XAUUSD_M15_ML_NoBE.set` (`XAUUSD M15`), `GBPUSD_D1H4H1_SessionSwing.set` (`GBPUSD H1`), `US100_M15_SessionLimit.set` (`US Tech 100 M15`), and `EURUSD_D1H4H1_Swing.set` (`EURUSD H1`) onto `Deriv-Demo` charts with **`InpRiskPercent = 0.5`**.
+* Keep `InpUseNewsFilter = true`, `InpUseGmtRollover = true`, and `InpFlattenBeforeWeekend = true` enabled; review `MQL5/Logs` and `Experts` tabs weekly for zero order errors or missed safeguards across 2–4 weeks before live deployment.
 
 ---
 

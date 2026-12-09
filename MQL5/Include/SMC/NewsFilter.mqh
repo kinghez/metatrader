@@ -25,27 +25,59 @@ private:
 
    void ResolveCurrencies(const string symbol, string &outBase, string &outQuote) const
    {
+      ResolveSymbolCurrencies(symbol, outBase, outQuote);
+   }
+
+public:
+   static void ResolveSymbolCurrencies(const string symbol, string &outBase, string &outQuote)
+   {
       outBase  = SymbolInfoString(symbol, SYMBOL_CURRENCY_BASE);
       outQuote = SymbolInfoString(symbol, SYMBOL_CURRENCY_PROFIT);
 
-      if(outBase == "" && StringLen(symbol) >= 6)
-         outBase = StringSubstr(symbol, 0, 3);
-      if(outQuote == "" && StringLen(symbol) >= 6)
-         outQuote = StringSubstr(symbol, 3, 3);
+      string symUpper = symbol;
+      StringToUpper(symUpper);
 
-      // Map precious metals and US index proxies to USD macroeconomic events
+      if(outBase == "" && StringLen(symUpper) >= 6)
+         outBase = StringSubstr(symUpper, 0, 3);
+      if(outQuote == "" && StringLen(symUpper) >= 6)
+         outQuote = StringSubstr(symUpper, 3, 3);
+
+      // Map precious metals and major US/EU/UK/JP equity indices to macro calendar currencies
       if(outBase == "XAU" || outBase == "XAG" || outBase == "XPT" || outBase == "XPD" ||
-         StringFind(symbol, "GOLD") >= 0 || StringFind(symbol, "SILVER") >= 0)
+         StringFind(symUpper, "GOLD") >= 0 || StringFind(symUpper, "SILVER") >= 0)
       {
          outBase = "USD";
       }
-      if(StringFind(symbol, "US30") >= 0 || StringFind(symbol, "US500") >= 0 ||
-         StringFind(symbol, "NAS100") >= 0 || StringFind(symbol, "SPX") >= 0)
+      if(StringFind(symUpper, "US30") >= 0 || StringFind(symUpper, "US500") >= 0 ||
+         StringFind(symUpper, "US100") >= 0 || StringFind(symUpper, "USTEC") >= 0 ||
+         StringFind(symUpper, "US TECH") >= 0 || StringFind(symUpper, "US SP") >= 0 ||
+         StringFind(symUpper, "US MID") >= 0 || StringFind(symUpper, "US SMALL") >= 0 ||
+         StringFind(symUpper, "WALL STREET") >= 0 || StringFind(symUpper, "NAS100") >= 0 ||
+         StringFind(symUpper, "NASDAQ") >= 0 || StringFind(symUpper, "SPX") >= 0)
       {
          outBase  = "USD";
          outQuote = "USD";
       }
+      else if(StringFind(symUpper, "GERMANY") >= 0 || StringFind(symUpper, "DE40") >= 0 ||
+              StringFind(symUpper, "GER40") >= 0 || StringFind(symUpper, "EUROPE 50") >= 0 ||
+              StringFind(symUpper, "FRANCE 40") >= 0)
+      {
+         outBase  = "EUR";
+         outQuote = "EUR";
+      }
+      else if(StringFind(symUpper, "UK 100") >= 0 || StringFind(symUpper, "UK100") >= 0)
+      {
+         outBase  = "GBP";
+         outQuote = "GBP";
+      }
+      else if(StringFind(symUpper, "JAPAN 225") >= 0 || StringFind(symUpper, "JP225") >= 0)
+      {
+         outBase  = "JPY";
+         outQuote = "JPY";
+      }
    }
+
+private:
 
    bool IsRelevantCurrency(const string countryCurrency, const string baseCurr, const string quoteCurr) const
    {

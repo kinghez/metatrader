@@ -87,6 +87,22 @@ void OnStart()
       testsFailed++;
    }
 
+   // Test 4: NewsFilter Multi-Asset Index Currency Resolution (Deriv / CFD Names)
+   string b1 = "", q1 = "", b2 = "", q2 = "", b3 = "", q3 = "";
+   CNewsFilter::ResolveSymbolCurrencies("US Tech 100", b1, q1);
+   CNewsFilter::ResolveSymbolCurrencies("Wall Street 30", b2, q2);
+   CNewsFilter::ResolveSymbolCurrencies("Germany 40", b3, q3);
+   if(b1 == "USD" && q1 == "USD" && b2 == "USD" && q2 == "USD" && b3 == "EUR" && q3 == "EUR")
+   {
+      Print("[PASS] Test 4: Multi-asset index currency resolution (US Tech 100, Wall Street 30, Germany 40) validated.");
+      testsPassed++;
+   }
+   else
+   {
+      Print(StringFormat("[FAIL] Test 4: Currency resolution failed (%s/%s, %s/%s, %s/%s).", b1, q1, b2, q2, b3, q3));
+      testsFailed++;
+   }
+
    Print("==================================================");
    Print(StringFormat("[PHASE 9 TEST RESULT] Total Passed: %d | Failed: %d", testsPassed, testsFailed));
    Print("==================================================");

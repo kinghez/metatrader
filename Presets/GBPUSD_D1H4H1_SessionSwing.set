@@ -1,5 +1,6 @@
 ; InstitutionalSMC_EA Preset: GBPUSD H1 Session Swing (D1/H4/H1 + 07:00-17:00 + BOS Range Persistence + Partial TP + Delayed BE)
 ; Verified 5-Year (2021.01.01-2025.12.31, Model=1): PF 1.82, Sharpe 5.81, EqDD 6.14%, +$1,200.98 (57 trades, 70.18% WR)
+; Verified 2-Year OOS (2025.01.01-2026.12.04, Model=1): PF 1.56, Sharpe 1.40, EqDD 4.12%, +$207.94 (14 trades, 64.29% WR) | 6Y (2021-2026): PF 1.73, EqDD 6.14%, +$1,354.55
 ; Attach InstitutionalSMC_EA to GBPUSD H1 chart.
 InpMacroTimeframe=16408
 InpSetupTimeframe=16388

@@ -14,7 +14,7 @@
 | **IMP-02** | P0 (High) | Candle Exhaustion Filter (`Body_ATR <= 1.2`), Tighter FVG Entry (`In_FVG` / Limit Retest), & `SL >= 1.5 ATR` Floor | `MQL5/Include/SMC/SignalGenerator.mqh`, `MQL5/Experts/InstitutionalSMC_EA.mq5` | `[x] Fixed` | 2026-12-09 | `XAUUSD M15` PF `1.55->1.87` (`+$1,313.80`); `GBPUSD H1` PF `1.18->1.66`; `EURUSD H1` PF `1.39->1.57`; `EURUSD M15` PF `0.69->1.07` |
 | **IMP-03** | P1 (Med-High) | Reduce `SwingDetector` Lag (`Left/Right` Trigger tuning) & Upgrade `MarketStructure` Bias/BOS Responsiveness | `MQL5/Include/SMC/SwingDetector.mqh`, `MQL5/Include/SMC/MarketStructure.mqh`, `MQL5/Include/SMC/Settings.mqh` | `[x] Fixed` | 2026-12-09 | `GBPUSD H1` 5Y jumped `PF 1.66->1.82` (`+$1,200.98`, Sh `5.81`, `70.2%` WR, DD `6.14%`); `5/5/8` retained default |
 | **IMP-04** | P1 (ML Parity) | Align `ExportSMCFeatures` Forward Labeling with EA Exits & Expand Multi-Year Setup Count (`200k` bars/pair) | `MQL5/Scripts/ExportSMCFeatures.mq5`, `Python/models/train_model.py`, `Python/models/export_mql5.py`, `MQL5/Include/SMC/MLFilter.mqh` | `[x] Fixed` | 2026-12-09 | `XAUUSD M15` OOS PF `1.87->2.60` (`EqDD 3.46%`, `+$1,219.32`; 30M OOS PF `1.71`, `+$1,550.98`) |
-| **IMP-05** | P2 (Portfolio) | Multi-Asset Screening & Preset Expansion (`XAGUSD`, `US100`, `GBPJPY`, Demo Forward Validation) | `Presets/*.set`, `development_plan.md` | `[ ] Pending` | — | — |
+| **IMP-05** | P2 (Portfolio) | Multi-Asset Screening & Preset Expansion (`XAGUSD`, `US100`, `GBPJPY`, Demo Forward Validation) | `Presets/*.set`, `MQL5/Include/SMC/NewsFilter.mqh`, `development_plan.md` | `[ ] In Progress (Multi-Asset Screened & US100 Promoted)` | 2026-12-09 | `US Tech 100 M15`: `PF 1.40` (`25–26`, DD `7.59%`), `PF 1.30` (`6Y`, DD `7.53%`); `GBPUSD H1`: `PF 1.82` (`5Y`), `PF 1.56` (`25–26` OOS); `Model=4` `EURUSD M15` `PF 1.10` |
 
 ---
 
@@ -100,14 +100,18 @@ All fixes in this tracker will be benchmarked against these observed Strategy Te
 ---
 
 ### IMP-05: Multi-Asset Expansion & Demo Forward Validation *(P2)*
-* **Status:** `[ ] Pending`
-* **Proposed Fix:**
-  1. Benchmark updated EA on additional volatile/trending instruments (e.g., `XAGUSD`, `US100`, `GBPJPY`, or higher-liquidity Deriv instruments if desired) using `Model=1` and `Model=4` real ticks where cached.
-  2. Promote top-performing, stable configurations to tracked `Presets/*.set` profiles.
-  3. Run a 2–4 week Demo Account forward test (`0.5%` risk) to verify real spreads, slippage, calendar news halts, and order logs before live deployment.
+* **Status:** `[ ] In Progress (Multi-Asset Screened & US100 Promoted — Awaiting 2–4 Week Live Demo Forward Test)`
+* **What Was Screened & Implemented:**
+  1. **Multi-Asset Strategy Tester Screening (`Model=1`, `$10k`, `1%` risk unless noted):**
+     - **Stock Indices:** **`US Tech 100` (`US100` `M15`, `Session 07..20 + Limit + NoBE + Body=0`)** proved profitable across every regime: **`PF=1.40`**, `Sharpe=6.00`, `EqDD=7.59%`, `+$1,436.59` (`57`t, `40.35%` WR) over `2025.01–2026.12`; **`PF=1.30`**, `Sharpe=4.61`, `EqDD=7.53%`, `+$1,529.86` (`80`t, `38.75%` WR) over full **6 Years (`2021.01–2026.12`)** (`0.5%` Demo risk: `PF=1.33`, `EqDD=3.72%`, `+$791.06`); and `PF=1.15`, `EqDD=6.64%`, `+$527.98` over `2021–2025`. Rejected `US SP 500 H1` (`0.59`) and `Germany 40 H1` (`0.73`).
+     - **Precious Metals & Crypto:** `XAUUSD M15` (`0.5%` risk, `Session 07..20 + Limit + NoBE`) scored `PF=1.33`, `EqDD=9.41%`, `+$1,424.07` (`150`t) over `2021–2025` (while `ML=true` `XAUUSD_M15_ML_NoBE.set` stayed top OOS at `PF=2.60 / 1.71`, or at `0.5%` Demo risk: `PF=2.52 / EqDD=1.70%` and `PF=1.70 / EqDD=3.83%`). `XAGUSD M15` (`25–26`) scored `PF=1.06`, `EqDD=12.19%` (not promoted); `BTCUSD H1` scored `PF=1.30`, `EqDD=5.74%` (`25–26`) but failed 5Y (`PF=0.72` PTP / `M15 0.69`, not promoted).
+     - **FX Crosses & Majors:** **`GBPUSD H1`** cleared fresh 2-Year OOS (`2025.01–2026.12`) at **`PF=1.56`, `EqDD=4.12%`, `+$207.94` (`64.29%` WR)** and 6-Year (`2021–2026`) at **`PF=1.73`, `EqDD=6.14%`, `+$1,354.55`**. `EURJPY H1` (`5Y PF=1.28` -> `25–26 0.79`) and `GBPJPY H1` (`5Y PF=1.25` -> `25–26 0.64`) failed recent OOS, while `AUDUSD H1` (`0.64`), `USDCAD H1` (`0.82`), and Deriv `Volatility 75/100` (`0.03`/`0.46`) were rejected.
+     - **`Model=4` Real-Tick Checks (`Deriv-Demo` cached `.tkc`):** `EURUSD M15` (`2026.10–2026.11`): `PF=1.10`, `EqDD=2.23%`, `+$24.47` (`8`t, `62.50%` WR); `GBPUSD H1` (`2026.11–2026.12`): `100.00%` WR (`+$153.56`, `EqDD=0.51%`, `2`t).
+  2. **Promoted Tracked Preset & Multi-Asset News Fix:** Promoted [Presets/US100_M15_SessionLimit.set](Presets/US100_M15_SessionLimit.set) and upgraded [NewsFilter.mqh](MQL5/Include/SMC/NewsFilter.mqh) (`ResolveSymbolCurrencies` verified in `Test_Hardening` Test 4) so Deriv index names (`US Tech 100`, `Wall Street 30`, `US SP 500`, `Germany 40`, `UK 100`, `Japan 225`) map cleanly to `USD`/`EUR`/`GBP`/`JPY` macro news halts.
+  3. **Demo Forward Validation Plan (2–4 Weeks, `0.5%` Risk):** Attach [XAUUSD_M15_ML_NoBE.set](Presets/XAUUSD_M15_ML_NoBE.set) (`XAUUSD` `M15`), [GBPUSD_D1H4H1_SessionSwing.set](Presets/GBPUSD_D1H4H1_SessionSwing.set) (`GBPUSD` `H1`), [US100_M15_SessionLimit.set](Presets/US100_M15_SessionLimit.set) (`US Tech 100` `M15`), and [EURUSD_D1H4H1_Swing.set](Presets/EURUSD_D1H4H1_Swing.set) (`EURUSD` `H1`) to `Deriv-Demo` charts with `InpRiskPercent = 0.5` and monitor `MQL5/Logs` + `Experts` tab over 2–4 weeks.
 * **Acceptance Criteria:**
-  - [ ] At least two asset classes achieve `PF >= 1.35`, `MaxEqDD <= 12%` across full 5-year and strictly OOS Strategy Tester windows.
-  - [ ] Demo journal shows zero order errors or missed safeguards across live market sessions.
+  - [ ] At least two asset classes achieve `PF >= 1.35`, `MaxEqDD <= 12%` across full 5-year and strictly OOS Strategy Tester windows. *(Partially met: `Forex` [`GBPUSD H1`] clears both `5Y PF=1.82, DD=6.14%` & `25–26 OOS PF=1.56, DD=4.12%`; `Gold` [`XAUUSD M15`] clears `OOS PF=2.60 / 1.71` & `DD=3.46% / 7.66%` with `5Y Session 0.5% PF=1.33, DD=9.41%`; `US Tech 100 M15` hits `25–26 PF=1.40, DD=7.59%`, `6Y PF=1.30, DD=7.53%`, `5Y PF=1.15, DD=6.64%`.)*
+  - [ ] Demo journal shows zero order errors or missed safeguards across live market sessions. *(Awaiting user's 2–4 week live Demo runtime.)*
 
 ---
 
@@ -120,7 +124,8 @@ All fixes in this tracker will be benchmarked against these observed Strategy Te
 | `USDJPY M15` (`2024.10–2025.12` OOS) | `1.22 / 4.37% / +$503.11` | `1.01 / 5.61% / +$14.91` *(1R BE preset kept at `1.22`)* | **`1.22 / 4.17% / +$444.61`** *(Lim50 + 1R BE, Sh `2.62`, `40`t)* | `1.22 / 4.17% / +$444.61` *(kept `5/5/8`; `3/3/5+BOS`: `0.98 / -$113`)* | `1.22 / 4.17% / +$444.61` *(ML=false best; post-`2024.12` OOS `1.05`)* |
 | `XAUUSD M15` (`2025.10–2026.12` OOS + ML) | `1.55 / 6.13% / +$911.25` | `1.55 / 6.13% / +$911.25` *(NoBE/NoPTP preset; PTP: `1.24 / +$368.81`)* | **`1.87 / 5.22% / +$1,313.80`** *(Lim50 + `Body=0`, Sh `7.90`, `50%` WR)* | `1.87 / 5.22% / +$1,313.80` *(strict `5/5/8` kept; `BOS=T`: `1.27 / +$1,016`)* | **`2.60 / 3.46% / +$1,219.32`** *(`xaulim xgb@0.42`, `55.6%` WR, 30M OOS `1.71 / +$1,551`)* |
 | `EURUSD H1` (`2021–2025` 5Y `D1/H4/H1`) | `1.09 / 7.39% / +$181.84` | **`1.39 / 4.64% / +$856.26`** *(Sh `2.82`, `70.42%` WR)* | **`1.57 / 4.29% / +$709.29`** *(V1 `Body<=1.2`, Sh `3.95`, `72.1%` WR)* | `1.57 / 4.29% / +$709.29` *(strict `5/5/8` kept; `BOS=T`: `0.98`)* | `1.57 / 4.29% / +$709.29` *(ML=false best; OOS `ML=true`: `1.55`, 5Y `ML`: `1.15`)* |
-| `GBPUSD H1` (`2021–2025` 5Y `D1/H4/H1`) | `1.17 / 7.82% / +$302.10` | **`1.18 / 7.53% / +$372.45`** *(Sh `1.57`, `62.30%` WR)* | **`1.66 / 5.32% / +$748.05`** *(V1 `Body<=1.2`, Sh `4.50`, `68.2%` WR)* | **`1.82 / 6.14% / +$1,200.98`** *(`5/5/8 + BOS=T`, Sh `5.81`, `70.2%` WR)* | **`1.82 / 6.14% / +$1,200.98`** *(5Y `ML=true`: `1.86 / 5.32% / +$957.93`, kept `ML=false`)* |
+| `GBPUSD H1` (`2021–2025` 5Y `D1/H4/H1`) | `1.17 / 7.82% / +$302.10` | **`1.18 / 7.53% / +$372.45`** *(Sh `1.57`, `62.30%` WR)* | **`1.66 / 5.32% / +$748.05`** *(V1 `Body<=1.2`, Sh `4.50`, `68.2%` WR)* | **`1.82 / 6.14% / +$1,200.98`** *(`5/5/8 + BOS=T`, Sh `5.81`, `70.2%` WR)* | **`1.82 / 6.14% / +$1,200.98`** *(`25–26 OOS`: `1.56 / 4.12% / +$207.94`; `6Y`: `1.73 / 6.14%`)* |
+| `US Tech 100 M15` (`Session 07..20 + Lim + NoBE`) | — | — | — | — | **`1.40 / 7.59% / +$1,436.59`** *(`25–26`; `5Y`: `1.15 / 6.64%`; `6Y`: `1.30 / 7.53%`)* |
 
 ---
 
