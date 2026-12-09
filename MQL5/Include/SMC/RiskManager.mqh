@@ -25,6 +25,91 @@ private:
    bool                 m_dailyLocked;
    ulong                m_persistenceMagic;
    bool                 m_usePersistence;
+   ulong                m_trackedPosIds[];
+   double               m_trackedInitRisk[];
+   ulong                m_partialDoneIds[];
+
+   int FindTrackedIndex(const ulong &arr[], const ulong posId) const
+   {
+      int n = ArraySize(arr);
+      for(int i = 0; i < n; i++)
+      {
+         if(arr[i] == posId)
+            return i;
+      }
+      return -1;
+   }
+
+   bool HasPartialExecuted(const ulong posId) const
+   {
+      if(FindTrackedIndex(m_partialDoneIds, posId) >= 0)
+         return true;
+      if(m_usePersistence)
+      {
+         string v = StringFormat("IMSF_PT_%I64u_%I64u", m_persistenceMagic, posId);
+         if(GlobalVariableCheck(v) && GlobalVariableGet(v) > 0.5)
+            return true;
+      }
+      return false;
+   }
+
+   void MarkPartialExecuted(const ulong posId)
+   {
+      if(FindTrackedIndex(m_partialDoneIds, posId) < 0)
+      {
+         int n = ArraySize(m_partialDoneIds);
+         ArrayResize(m_partialDoneIds, n + 1);
+         m_partialDoneIds[n] = posId;
+      }
+      if(m_usePersistence)
+      {
+         string v = StringFormat("IMSF_PT_%I64u_%I64u", m_persistenceMagic, posId);
+         GlobalVariableSet(v, 1.0);
+      }
+   }
+
+   double ResolveInitialRisk(const ulong posId, const bool isBuy, const double openPrice, const double currentSL)
+   {
+      int idx = FindTrackedIndex(m_trackedPosIds, posId);
+      if(idx >= 0 && m_trackedInitRisk[idx] > 0.0)
+         return m_trackedInitRisk[idx];
+
+      if(m_usePersistence)
+      {
+         string v = StringFormat("IMSF_IR_%I64u_%I64u", m_persistenceMagic, posId);
+         if(GlobalVariableCheck(v))
+         {
+            double saved = GlobalVariableGet(v);
+            if(saved > 0.0)
+               return saved;
+         }
+      }
+
+      // Only latch initial risk while SL sits strictly on the protective side of entry
+      double risk = 0.0;
+      if(currentSL > 0.0)
+      {
+         if(isBuy && currentSL < openPrice)
+            risk = openPrice - currentSL;
+         else if(!isBuy && currentSL > openPrice)
+            risk = currentSL - openPrice;
+      }
+
+      if(risk > 0.0)
+      {
+         int n = ArraySize(m_trackedPosIds);
+         ArrayResize(m_trackedPosIds, n + 1);
+         ArrayResize(m_trackedInitRisk, n + 1);
+         m_trackedPosIds[n]   = posId;
+         m_trackedInitRisk[n] = risk;
+         if(m_usePersistence)
+         {
+            string v = StringFormat("IMSF_IR_%I64u_%I64u", m_persistenceMagic, posId);
+            GlobalVariableSet(v, risk);
+         }
+      }
+      return risk;
+   }
 
    string BuildVarName(const string suffix) const
    {
@@ -258,95 +343,175 @@ public:
    }
 
    //+------------------------------------------------------------------+
-   //| Production Hardening: Break-Even and Trailing Stop Engine        |
+   //| Helper: Normalizes partial-close volume respecting min/step lots |
+   //+------------------------------------------------------------------+
+   static double CalculatePartialVolume(const double currentVolume,
+                                        const double closeFraction,
+                                        const double minLot,
+                                        const double maxLot,
+                                        const double stepLot)
+   {
+      if(currentVolume <= minLot || closeFraction <= 0.0 || closeFraction >= 1.0 || stepLot <= 0.0)
+         return 0.0;
+
+      double rawClose = currentVolume * closeFraction;
+      double closeVol = MathFloor((rawClose / stepLot) + 1e-9) * stepLot;
+      if(closeVol < minLot)
+         return 0.0;
+
+      if(maxLot > 0.0 && closeVol > maxLot)
+         closeVol = MathFloor((maxLot / stepLot) + 1e-9) * stepLot;
+
+      // Keep at least minLot open for the runner leg
+      if((currentVolume - closeVol) < (minLot - 1e-9))
+      {
+         closeVol = MathFloor(((currentVolume - minLot) / stepLot) + 1e-9) * stepLot;
+         if(closeVol < minLot)
+            return 0.0;
+      }
+
+      int volDigits = CUtilities::VolumeDigits(stepLot);
+      return NormalizeDouble(closeVol, volDigits);
+   }
+
+   //+------------------------------------------------------------------+
+   //| Helper: Computes Break-Even SL with optional R-based profit lock |
+   //+------------------------------------------------------------------+
+   static double ComputeBreakEvenPrice(const string symbol,
+                                       const bool isBuy,
+                                       const double openPrice,
+                                       const double initialRisk,
+                                       const double atr,
+                                       const double lockR = 0.0)
+   {
+      int digits = (int)SymbolInfoInteger(symbol, SYMBOL_DIGITS);
+      if(digits <= 0) digits = 5;
+      double pipSize = CUtilities::GetPipSize(symbol);
+      double offset  = MathMax(pipSize * 1.0, atr * 0.05);
+      if(lockR > 0.0 && initialRisk > 0.0)
+         offset = MathMax(offset, initialRisk * lockR);
+
+      return NormalizeDouble(isBuy ? (openPrice + offset) : (openPrice - offset), digits);
+   }
+
+   //+------------------------------------------------------------------+
+   //| Production Hardening: Partial TP, Delayed BE & Trailing Engine   |
    //+------------------------------------------------------------------+
    void ManageOpenPositions(const string symbol,
                             const ulong magicNumber,
                             CTrade &trade,
                             const double atr,
-                            const double breakEvenAtrMultiplier = 1.0,
+                            const double breakEvenAtrMultiplier = 1.5,
                             const double trailAtrMultiplier = 1.5,
                             const bool enableBreakEven = true,
-                            const bool enableTrailing = true)
+                            const bool enableTrailing = true,
+                            const double breakEvenTriggerR = 1.5,
+                            const double breakEvenLockR = 0.15,
+                            const bool enablePartialTP = false,
+                            const double partialTriggerR = 1.1,
+                            const double partialFraction = 0.50)
    {
-      if(atr <= 0.0 || (!enableBreakEven && !enableTrailing)) return;
+      if(atr <= 0.0 || (!enableBreakEven && !enableTrailing && !enablePartialTP))
+         return;
 
       int digits = (int)SymbolInfoInteger(symbol, SYMBOL_DIGITS);
+      if(digits <= 0) digits = 5;
       double point = SymbolInfoDouble(symbol, SYMBOL_POINT);
-      double pipSize = CUtilities::GetPipSize(symbol);
       long stopsLvl = SymbolInfoInteger(symbol, SYMBOL_TRADE_STOPS_LEVEL);
       double minStopDist = MathMax((double)stopsLvl * point, point * 5.0);
-      double beOffset = MathMax(pipSize * 1.0, atr * 0.05);
+      double minLot  = SymbolInfoDouble(symbol, SYMBOL_VOLUME_MIN);
+      double maxLot  = SymbolInfoDouble(symbol, SYMBOL_VOLUME_MAX);
+      double stepLot = SymbolInfoDouble(symbol, SYMBOL_VOLUME_STEP);
+      if(minLot <= 0.0)  minLot  = 0.01;
+      if(maxLot <= 0.0)  maxLot  = 100.0;
+      if(stepLot <= 0.0) stepLot = 0.01;
 
       for(int i = PositionsTotal() - 1; i >= 0; i--)
       {
-         if(PositionGetSymbol(i) == symbol && PositionGetInteger(POSITION_MAGIC) == (long)magicNumber)
+         if(PositionGetSymbol(i) != symbol || PositionGetInteger(POSITION_MAGIC) != (long)magicNumber)
+            continue;
+
+         ulong ticket        = PositionGetInteger(POSITION_TICKET);
+         ulong posId         = (ulong)PositionGetInteger(POSITION_IDENTIFIER);
+         if(posId == 0) posId = ticket;
+         long  posType       = PositionGetInteger(POSITION_TYPE);
+         if(posType != POSITION_TYPE_BUY && posType != POSITION_TYPE_SELL)
+            continue;
+
+         bool   isBuy        = (posType == POSITION_TYPE_BUY);
+         double openPrice    = PositionGetDouble(POSITION_PRICE_OPEN);
+         double currentSL    = PositionGetDouble(POSITION_SL);
+         double currentTP    = PositionGetDouble(POSITION_TP);
+         double currentPrice = PositionGetDouble(POSITION_PRICE_CURRENT);
+         double currentVol   = PositionGetDouble(POSITION_VOLUME);
+
+         double initialRisk    = ResolveInitialRisk(posId, isBuy, openPrice, currentSL);
+         double profitDistance = isBuy ? (currentPrice - openPrice) : (openPrice - currentPrice);
+         if(profitDistance <= 0.0)
+            continue;
+
+         //--- 1. Partial Take-Profit Scaling (banks partial gain, lets runner breathe)
+         if(enablePartialTP && partialTriggerR > 0.0 && initialRisk > 0.0 && !HasPartialExecuted(posId))
          {
-            ulong ticket        = PositionGetInteger(POSITION_TICKET);
-            long  posType       = PositionGetInteger(POSITION_TYPE);
-            double openPrice    = PositionGetDouble(POSITION_PRICE_OPEN);
-            double currentSL    = PositionGetDouble(POSITION_SL);
-            double currentTP    = PositionGetDouble(POSITION_TP);
-            double currentPrice = PositionGetDouble(POSITION_PRICE_CURRENT);
-
-            double initialRisk = (currentSL > 0.0) ? MathAbs(openPrice - currentSL) : 0.0;
-
-            //--- 1. BUY Position Management
-            if(posType == POSITION_TYPE_BUY)
+            double partialArm = MathMax(atr * 1.0, initialRisk * partialTriggerR);
+            if(profitDistance >= partialArm)
             {
-               double profitDistance = currentPrice - openPrice;
-               double breakEvenSL = NormalizeDouble(openPrice + beOffset, digits);
-               double beThreshold = MathMax(breakEvenAtrMultiplier * atr, (currentSL < openPrice) ? initialRisk : 0.0);
-
-               // Break-Even Condition: Profit covers >= max(ATR mult, 1.0R initial stop distance)
-               if(enableBreakEven && currentSL < breakEvenSL && profitDistance >= beThreshold &&
-                  breakEvenSL <= (currentPrice - minStopDist))
+               double closeVol = CalculatePartialVolume(currentVol, partialFraction, minLot, maxLot, stepLot);
+               if(closeVol > 0.0)
                {
-                  if(trade.PositionModify(ticket, breakEvenSL, currentTP))
-                     Print(StringFormat("[RISK MANAGER] Ticket #%I64u moved to Break-Even (SL: %.5f)", ticket, breakEvenSL));
-                  continue;
-               }
-
-               // Trailing Stop Condition: only activate well beyond 1.5R to let 2R+ setups breathe
-               double tpDist = (currentTP > openPrice) ? (currentTP - openPrice) : 0.0;
-               double trailArm = MathMax(trailAtrMultiplier * atr * 1.5, tpDist * 0.70);
-               if(enableTrailing && profitDistance >= trailArm)
-               {
-                  double newSL = NormalizeDouble(currentPrice - (trailAtrMultiplier * atr), digits);
-                  if(newSL > currentSL + (point * 10) && newSL <= (currentPrice - minStopDist))
+                  if(trade.PositionClosePartial(ticket, closeVol))
                   {
-                     if(trade.PositionModify(ticket, newSL, currentTP))
-                        Print(StringFormat("[RISK MANAGER] Ticket #%I64u Trailing Stop updated to %.5f", ticket, newSL));
+                     MarkPartialExecuted(posId);
+                     Print(StringFormat("[RISK MANAGER] Ticket #%I64u Partial TP closed %.2f of %.2f lots at +%.2fR",
+                                        ticket, closeVol, currentVol, profitDistance / initialRisk));
+                     continue;
                   }
+               }
+               else
+               {
+                  // Cannot split minimum volume; avoid re-evaluating on every tick
+                  MarkPartialExecuted(posId);
                }
             }
-            //--- 2. SELL Position Management
-            else if(posType == POSITION_TYPE_SELL)
+         }
+
+         //--- 2. Delayed R-Safe Break-Even Condition
+         if(enableBreakEven)
+         {
+            double breakEvenSL = ComputeBreakEvenPrice(symbol, isBuy, openPrice, initialRisk, atr, breakEvenLockR);
+            double beRMult     = (breakEvenTriggerR > 0.0) ? breakEvenTriggerR : 1.0;
+            double beThreshold = MathMax(breakEvenAtrMultiplier * atr, (initialRisk > 0.0) ? (initialRisk * beRMult) : 0.0);
+
+            bool slNeedsMove = isBuy ? (currentSL < breakEvenSL - (point * 1.0))
+                                     : (currentSL == 0.0 || currentSL > breakEvenSL + (point * 1.0));
+            bool slBrokerOk  = isBuy ? (breakEvenSL <= (currentPrice - minStopDist))
+                                     : (breakEvenSL >= (currentPrice + minStopDist));
+
+            if(slNeedsMove && profitDistance >= beThreshold && slBrokerOk)
             {
-               double profitDistance = openPrice - currentPrice;
-               double breakEvenSL = NormalizeDouble(openPrice - beOffset, digits);
-               double beThreshold = MathMax(breakEvenAtrMultiplier * atr, (currentSL > openPrice) ? initialRisk : 0.0);
+               if(trade.PositionModify(ticket, breakEvenSL, currentTP))
+                  Print(StringFormat("[RISK MANAGER] Ticket #%I64u moved to Break-Even (SL: %.5f | Lock=%.2fR)",
+                                     ticket, breakEvenSL, breakEvenLockR));
+               continue;
+            }
+         }
 
-               // Break-Even Condition
-               if(enableBreakEven && (currentSL == 0.0 || currentSL > breakEvenSL) && profitDistance >= beThreshold &&
-                  breakEvenSL >= (currentPrice + minStopDist))
+         //--- 3. Trailing Stop Condition (arms beyond 1.5R / 70% TP so 2R runners finish cleanly)
+         if(enableTrailing)
+         {
+            double tpDist = isBuy ? ((currentTP > openPrice) ? (currentTP - openPrice) : 0.0)
+                                  : ((currentTP > 0.0 && currentTP < openPrice) ? (openPrice - currentTP) : 0.0);
+            double trailArm = MathMax(trailAtrMultiplier * atr * 1.5, tpDist * 0.70);
+            if(profitDistance >= trailArm)
+            {
+               double newSL = NormalizeDouble(isBuy ? (currentPrice - (trailAtrMultiplier * atr))
+                                                    : (currentPrice + (trailAtrMultiplier * atr)), digits);
+               bool improves = isBuy ? (newSL > currentSL + (point * 10.0) && newSL <= (currentPrice - minStopDist))
+                                     : ((currentSL == 0.0 || newSL < currentSL - (point * 10.0)) && newSL >= (currentPrice + minStopDist));
+               if(improves)
                {
-                  if(trade.PositionModify(ticket, breakEvenSL, currentTP))
-                     Print(StringFormat("[RISK MANAGER] Ticket #%I64u moved to Break-Even (SL: %.5f)", ticket, breakEvenSL));
-                  continue;
-               }
-
-               // Trailing Stop Condition
-               double tpDist = (currentTP > 0.0 && currentTP < openPrice) ? (openPrice - currentTP) : 0.0;
-               double trailArm = MathMax(trailAtrMultiplier * atr * 1.5, tpDist * 0.70);
-               if(enableTrailing && profitDistance >= trailArm)
-               {
-                  double newSL = NormalizeDouble(currentPrice + (trailAtrMultiplier * atr), digits);
-                  if((currentSL == 0.0 || newSL < currentSL - (point * 10)) && newSL >= (currentPrice + minStopDist))
-                  {
-                     if(trade.PositionModify(ticket, newSL, currentTP))
-                        Print(StringFormat("[RISK MANAGER] Ticket #%I64u Trailing Stop updated to %.5f", ticket, newSL));
-                  }
+                  if(trade.PositionModify(ticket, newSL, currentTP))
+                     Print(StringFormat("[RISK MANAGER] Ticket #%I64u Trailing Stop updated to %.5f", ticket, newSL));
                }
             }
          }

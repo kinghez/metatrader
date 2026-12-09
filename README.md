@@ -25,6 +25,8 @@ The framework is decoupled into three primary tiers:
 metatrader/
 │
 ├── development_plan.md       # Master engineering roadmap & progress tracker
+├── bot_improvement.md         # Performance diagnosis & step-by-step fix tracker
+├── working_bot_principle.md   # Deep-dive EA decision & ML filter specification
 ├── README.md                  # Project overview & documentation
 ├── .gitignore                 # Excludes binaries (*.ex5) and cache
 │
@@ -72,10 +74,10 @@ Strategy Tester and OOS evaluations show that Gold (`XAUUSD`) and FX pairs respo
 
 | Preset File | Target Chart | Key Behavior | Verified Result |
 | :--- | :--- | :--- | :--- |
-| `XAUUSD_M15_ML_NoBE.set` | `XAUUSD` `M15` | `H4/H1/M15`, `RequireHTFPOI=true`, `EnableBreakEven=false`, `UseMLFilter=true` | OOS `PF=1.55`, `Sharpe=5.57`, `EqDD=6.13%` (`2025.10–2026.12`) |
-| `GBPUSD_D1H4H1_SessionSwing.set` | `GBPUSD` `H1` | `D1/H4/H1`, `RequireHTFPOI=true`, `SessionFilter=true` (`07..17`), `EnableBreakEven=true` | 5Y `PF=1.17`, `Sharpe=1.34`, `EqDD=7.82%` (`2021–2025`) |
-| `EURUSD_D1H4H1_Swing.set` | `EURUSD` `H1` | `D1/H4/H1`, `RequireHTFPOI=true`, `SessionFilter=false`, `EnableBreakEven=true` | 5Y `PF=1.09`, `EqDD=7.39%` (`2021–2025`) |
-| `USDJPY_M15_Intraday.set` | `USDJPY` `M15` | `H4/H1/M15`, `RequireHTFPOI=true`, `EnableBreakEven=true`, `UseMLFilter=false` | OOS `PF=1.22`, `Sharpe=2.61`, `EqDD=4.37%` (`2024.10–2025.12`) |
+| `XAUUSD_M15_ML_NoBE.set` | `XAUUSD` `M15` | `H4/H1/M15`, `RequireHTFPOI=true`, `EnableBreakEven=false`, `EnablePartialTP=false`, `UseMLFilter=true` | OOS `PF=1.55`, `Sharpe=5.57`, `EqDD=6.13%` (`2025.10–2026.12`) |
+| `EURUSD_D1H4H1_Swing.set` | `EURUSD` `H1` | `D1/H4/H1`, `RequireHTFPOI=true`, `PartialTP=50%@1.1R`, `BE=1.5R(+0.15R)` | 5Y `PF=1.39`, `Sharpe=2.82`, `EqDD=4.64%`, `+$856.26` (`2021–2025`) |
+| `GBPUSD_D1H4H1_SessionSwing.set` | `GBPUSD` `H1` | `D1/H4/H1`, `RequireHTFPOI=true`, `SessionFilter=true` (`07..17`), `PartialTP=50%@1.1R`, `BE=1.5R` | 5Y `PF=1.18`, `Sharpe=1.57`, `EqDD=7.53%`, `+$372.45` (`2021–2025`) |
+| `USDJPY_M15_Intraday.set` | `USDJPY` `M15` | `H4/H1/M15`, `RequireHTFPOI=true`, `BE=1.0R`, `EnablePartialTP=false`, `UseMLFilter=false` | OOS `PF=1.22`, `Sharpe=2.61`, `EqDD=4.37%` (`2024.10–2025.12`) |
 
 ---
 

@@ -63,8 +63,13 @@ input int             InpFridayCloseHour     = 17;              // Friday No-New
 input bool            InpUseSessionFilter    = false;           // Restrict Entries to Active Session Hours
 input int             InpSessionStartHour    = 7;               // Session Window Start Hour
 input int             InpSessionEndHour      = 17;              // Session Window End Hour (Exclusive)
-input bool            InpEnableBreakEven     = true;            // Move Stop Loss to Break-Even (at >= 1.0R)
+input bool            InpEnableBreakEven     = true;            // Move Stop Loss to Break-Even
 input double          InpBreakEvenAtrMult    = 1.5;             // Break-Even Trigger (ATR Floor)
+input double          InpBreakEvenTriggerR   = 1.5;             // Break-Even Trigger (R-Multiple)
+input double          InpBreakEvenLockR      = 0.15;            // Break-Even Profit Lock (R-Multiple)
+input bool            InpEnablePartialTP     = true;            // Enable Partial Take-Profit Scaling
+input double          InpPartialTriggerR     = 1.1;             // Partial Close Trigger (R-Multiple)
+input double          InpPartialFraction     = 0.50;            // Fraction Closed at Partial TP (0.1-0.9)
 input bool            InpEnableTrailingStop  = false;           // Enable ATR Trailing Stop (after >= 1.5R)
 input double          InpTrailingStopAtrMult = 1.5;             // Trailing Stop Buffer (ATR Multiple)
 
@@ -320,11 +325,13 @@ void OnTick()
          g_riskManager.CloseAllPositions(_Symbol, InpMagicNumber, g_trade);
          return;
       }
-      if(InpEnableBreakEven || InpEnableTrailingStop)
+      if(InpEnableBreakEven || InpEnableTrailingStop || InpEnablePartialTP)
       {
          g_riskManager.ManageOpenPositions(_Symbol, InpMagicNumber, g_trade, atr,
                                            InpBreakEvenAtrMult, InpTrailingStopAtrMult,
-                                           InpEnableBreakEven, InpEnableTrailingStop);
+                                           InpEnableBreakEven, InpEnableTrailingStop,
+                                           InpBreakEvenTriggerR, InpBreakEvenLockR,
+                                           InpEnablePartialTP, InpPartialTriggerR, InpPartialFraction);
       }
    }
 

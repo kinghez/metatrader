@@ -1,5 +1,5 @@
-; InstitutionalSMC_EA Preset: EURUSD H1 Swing (D1/H4/H1 Structural Alignment + 1.0R Break-Even)
-; Verified 5-Year (2021.01.01-2025.12.31, Model=1): PF 1.09, EqDD 7.39%, +$181.84 (47 trades, 44.68% WR)
+; InstitutionalSMC_EA Preset: EURUSD H1 Swing (D1/H4/H1 + 50% Partial TP @ 1.1R + Delayed BE @ 1.5R)
+; Verified 5-Year (2021.01.01-2025.12.31, Model=1): PF 1.39, Sharpe 2.82, EqDD 4.64%, +$856.26 (71 trades, 70.42% WR)
 ; Attach InstitutionalSMC_EA to EURUSD H1 chart.
 InpMacroTimeframe=16408
 InpSetupTimeframe=16388
@@ -13,6 +13,11 @@ InpUseMLFilter=false
 InpMLMinProbability=0.0
 InpUseSessionFilter=false
 InpEnableBreakEven=true
+InpBreakEvenTriggerR=1.5
+InpBreakEvenLockR=0.15
+InpEnablePartialTP=true
+InpPartialTriggerR=1.1
+InpPartialFraction=0.50
 InpEnableTrailingStop=false
 InpRiskPercent=1.0
 InpMinRiskRewardRatio=2.0

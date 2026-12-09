@@ -88,6 +88,42 @@ void OnStart()
    Print("[PASS] Test 4: Circuit breaker and spread filter evaluated successfully.");
    testsPassed++;
 
+   // Test 5: IMP-01 Partial Close Volume Rounding & Minimum-Lot Guard
+   double p10  = CRiskManager::CalculatePartialVolume(0.10, 0.50, 0.01, 100.0, 0.01);
+   double p03  = CRiskManager::CalculatePartialVolume(0.03, 0.50, 0.01, 100.0, 0.01);
+   double p02c = CRiskManager::CalculatePartialVolume(0.02, 0.75, 0.01, 100.0, 0.01);
+   double p01  = CRiskManager::CalculatePartialVolume(0.01, 0.50, 0.01, 100.0, 0.01);
+
+   if(MathAbs(p10 - 0.05) < 1e-6 &&
+      MathAbs(p03 - 0.01) < 1e-6 &&
+      MathAbs(p02c - 0.01) < 1e-6 &&
+      MathAbs(p01 - 0.0) < 1e-6)
+   {
+      Print("[PASS] Test 5: Partial TP volume rounding and minimum-runner protection validated.");
+      testsPassed++;
+   }
+   else
+   {
+      Print(StringFormat("[FAIL] Test 5: Partial volume mismatch | p10=%.3f p03=%.3f p02c=%.3f p01=%.3f",
+                         p10, p03, p02c, p01));
+      testsFailed++;
+   }
+
+   // Test 6: IMP-01 Break-Even Profit Lock Price Calculation
+   double beBuy  = CRiskManager::ComputeBreakEvenPrice("EURUSD", true,  1.10000, 0.00200, 0.00100, 0.25);
+   double beSell = CRiskManager::ComputeBreakEvenPrice("EURUSD", false, 1.10000, 0.00200, 0.00100, 0.15);
+
+   if(MathAbs(beBuy - 1.10050) < 0.00002 && MathAbs(beSell - 1.09970) < 0.00002)
+   {
+      Print(StringFormat("[PASS] Test 6: R-locked Break-Even prices validated (Buy=%.5f, Sell=%.5f).", beBuy, beSell));
+      testsPassed++;
+   }
+   else
+   {
+      Print(StringFormat("[FAIL] Test 6: Break-Even lock mismatch (Buy=%.5f, Sell=%.5f).", beBuy, beSell));
+      testsFailed++;
+   }
+
    Print("==================================================");
    Print(StringFormat("[PHASE 5 TEST RESULT] Total Passed: %d | Failed: %d", testsPassed, testsFailed));
    Print("==================================================");

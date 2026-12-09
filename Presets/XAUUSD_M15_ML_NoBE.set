@@ -13,6 +13,7 @@ InpUseMLFilter=true
 InpMLMinProbability=0.0
 InpUseSessionFilter=false
 InpEnableBreakEven=false
+InpEnablePartialTP=false
 InpEnableTrailingStop=false
 InpRiskPercent=1.0
 InpMinRiskRewardRatio=2.0

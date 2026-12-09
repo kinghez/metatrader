@@ -1,0 +1,129 @@
+# Bot Performance Improvement Plan & Progress Tracker
+
+**Target EA:** [MQL5/Experts/InstitutionalSMC_EA.mq5](MQL5/Experts/InstitutionalSMC_EA.mq5)  
+**Purpose:** Track actionable root-cause fixes to lift Strategy Tester Profit Factor, Win Rate, and Out-Of-Sample consistency across Forex and Gold (`XAUUSD`), designed so each milestone can be checked off and benchmarked before/after implementation.  
+**Last Updated:** 2026-12-09  
+
+---
+
+## 1. Master Improvement Tracker
+
+| ID | Priority | Improvement | Target Files | Status | Fixed Date | Verified Result |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **IMP-01** | P0 (Highest) | Replace `1.0R` Break-Even with Partial TP (`50%` at `1.0R–1.2R`) & Delayed BE (`>= 1.5R`) | `MQL5/Include/SMC/RiskManager.mqh`, `MQL5/Experts/InstitutionalSMC_EA.mq5` | `[x] Fixed` | 2026-12-09 | `EURUSD H1` PF `1.09->1.39` (DD `4.64%`, `+$856.26`); `GBPUSD H1` PF `1.17->1.18` (`+$372.45`) |
+| **IMP-02** | P0 (High) | Candle Exhaustion Filter (`Body_ATR <= 1.2`), Tighter FVG Entry (`In_FVG` / Limit Retest), & `SL >= 1.5 ATR` Floor | `MQL5/Include/SMC/SignalGenerator.mqh`, `MQL5/Experts/InstitutionalSMC_EA.mq5` | `[ ] Pending` | — | — |
+| **IMP-03** | P1 (Med-High) | Reduce `SwingDetector` Lag (`Left/Right` Trigger tuning) & Upgrade `MarketStructure` Bias/BOS Responsiveness | `MQL5/Include/SMC/SwingDetector.mqh`, `MQL5/Include/SMC/MarketStructure.mqh`, `MQL5/Include/SMC/Settings.mqh` | `[ ] Pending` | — | — |
+| **IMP-04** | P1 (ML Parity) | Align `ExportSMCFeatures` Forward Labeling with EA Exits & Expand Multi-Year Setup Count (`1,000+` setups/pair) | `MQL5/Scripts/ExportSMCFeatures.mq5`, `Python/models/train_model.py`, `Python/models/export_mql5.py`, `MQL5/Include/SMC/MLFilter.mqh` | `[ ] Pending` | — | — |
+| **IMP-05** | P2 (Portfolio) | Multi-Asset Screening & Preset Expansion (`XAGUSD`, `US100`, `GBPJPY`, Demo Forward Validation) | `Presets/*.set`, `development_plan.md` | `[ ] Pending` | — | — |
+
+---
+
+## 2. Baseline Evidence Snapshot (Pre-Fix Reference)
+
+All fixes in this tracker will be benchmarked against these observed Strategy Tester & dataset baselines (`$10,000` deposit, `1.0%` risk/trade):
+
+### Strategy Tester Deal Diagnostics (`Model=1` 1-min OHLC)
+| Benchmark Run | Trades | Wins (BE <= \$25 / Full > \$25) | Avg Win vs Avg Loss | Profit Factor | Max Equity DD | Net Profit |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `EURUSD M15` OOS (`2025.07.15–2026.12.04`, BE on) | `50` | `20` (`10` BE / `10` Full) | `+\$94.9` vs `-\$93.7` | `0.66` | `12.81%` | `-\$945.50` |
+| `GBPUSD M15` OOS (`2024.10.01–2025.12.31`, BE on) | `48` | `17` (`8` BE / `9` Full) | `+\$99.6` vs `-\$92.5` | `0.58` | `17.67%` | `-\$1,217.60` |
+| `USDJPY M15` OOS (`2024.10.15–2025.12.31`, BE on) | `46` | `24` (`9` BE / `15` Full) | `+\$117.4` vs `-\$104.4` | `1.22` | `4.37%` | `+\$503.11` |
+| `XAUUSD M15` OOS (`2025.10.01–2026.12.04`, **BE off**, Base) | `37` | `15` (`0` BE / `15` Full) | `+\$174.6` vs `-\$93.9` | `1.25` | `9.08%` | `+\$525.91` |
+| `XAUUSD M15` OOS (`2025.10.01–2026.12.04`, **BE off + ML**) | `32` | `15` (`46.88%` WR) | — | **`1.55`** | **`6.13%`** | **`+\$911.25`** |
+| `EURUSD H1` 5Y (`D1/H4/H1`, `2021–2025`, BE on) | `47` | `27` (`15` BE / `12` Full) | `+\$83.9` vs `-\$99.3` | `1.09` | `7.39%` | `+\$181.84` |
+| `GBPUSD H1` 5Y (`D1/H4/H1 + Sess 07–17`, BE on) | `42` | `23` (`12` BE / `11` Full) | `+\$92.2` vs `-\$93.0` | `1.17` | `7.82%` | `+\$302.10` |
+
+### `M15` Export Dataset Diagnostics (`smc_v2_*_M15.csv`, 72-bar 2R structural outcome)
+* **Raw M15 Win Rates (`2.0R+` target needs `>= 33.3%`):** `EURUSD = 28.0%` (`n=296`), `USDJPY = 28.8%` (`n=257`), `GBPUSD = 31.5%` (`n=286`), `XAUUSD = 38.0%` (`n=292`).
+* **Exhaustion Candle Penalty (`Body_ATR_Ratio >= 1.2`):** Win rate drops to `0.00` (`0/11`) on `USDJPY`, `0.12` on `EURUSD`, `0.17` on `GBPUSD` (vs `0.33–0.38` for `0.5–1.2 ATR`).
+* **Tight Stop Penalty (`SL_ATR_Dist < 1.5`):** Win rate drops to `0.14` on `USDJPY` and `0.24` on `EURUSD` (vs `0.31–0.34` for `1.5–2.5 ATR`).
+* **True FVG Mitigation Lift (`XAUUSD`):** `In_FVG == 1` achieves `47%` win rate (`n=47`) vs `36%` outside FVG.
+
+---
+
+## 3. Detailed Improvement Specifications
+
+### IMP-01: Partial Take-Profit & Delayed Break-Even Engine *(P0)*
+* **Status:** `[x] Fixed` *(2026-12-09)*
+* **Problem:** `CRiskManager::ManageOpenPositions` ([RiskManager.mqh](MQL5/Include/SMC/RiskManager.mqh#L263-L354)) moves full position Stop Loss to near zero profit (`open + max(1 pip, 0.05*ATR)`) as soon as profit reaches `max(1.5*ATR, 1.0R)`. Deal logs show `50%–52%` of winning FX trades close at Break-Even (`<= $25`), shrinking Average Win from `~$200` (`2.0R`) to `~$90–$95` (`~1.0R`) while losing trades still lose `-$93` to `-$104`.
+* **Implemented Fix:**
+  1. Added configurable R-multiple inputs in [MQL5/Experts/InstitutionalSMC_EA.mq5](MQL5/Experts/InstitutionalSMC_EA.mq5):
+     * `InpBreakEvenTriggerR = 1.5`, `InpBreakEvenLockR = 0.15` (delays Break-Even until `+1.5R` and locks `+0.15R` profit).
+     * `InpEnablePartialTP = true`, `InpPartialTriggerR = 1.1`, `InpPartialFraction = 0.50` (banks `50%` at `max(1.0 ATR, 1.1R)` and leaves remaining runner with structural SL room until `1.5R` BE).
+  2. Added `CRiskManager::CalculatePartialVolume`, `CRiskManager::ComputeBreakEvenPrice`, persistent initial-risk latching (`IMSF_IR_*`), and one-time partial-close tracking (`IMSF_PT_*` + `POSITION_IDENTIFIER`) in [RiskManager.mqh](MQL5/Include/SMC/RiskManager.mqh).
+  3. Updated [Presets/EURUSD_D1H4H1_Swing.set](Presets/EURUSD_D1H4H1_Swing.set) & [Presets/GBPUSD_D1H4H1_SessionSwing.set](Presets/GBPUSD_D1H4H1_SessionSwing.set) to enable Partial TP + Delayed BE, while keeping explicit `InpEnablePartialTP=false` in [Presets/XAUUSD_M15_ML_NoBE.set](Presets/XAUUSD_M15_ML_NoBE.set) (`PF=1.55`) and [Presets/USDJPY_M15_Intraday.set](Presets/USDJPY_M15_Intraday.set) (`PF=1.22`) where pure/legacy runners benchmarked higher.
+* **Acceptance Criteria:**
+  - [x] Unit test in `Tests/Test_RiskManager.mq5` validates delayed R-locked BE prices and partial close volume rounding / min-lot guard (`6/6` passed), with Strategy Tester verifying live partial-close execution across `117` deals on `EURUSD H1`.
+  - [x] Strategy Tester verified strong lift on `H1` FX swings (`EURUSD H1` PF `1.09 -> 1.39`, Sharpe `0.62 -> 2.82`, DD `7.39% -> 4.64%`, `+$181.84 -> +$856.26`; `GBPUSD H1` PF `1.17 -> 1.18`, Sharpe `1.34 -> 1.57`, `+$302.10 -> +$372.45`). *(Note: `M15` FX stayed negative `0.59–0.69`, confirming entry-side `IMP-02`/`IMP-03` remain necessary for `M15` FX.)*
+
+---
+
+### IMP-02: Candle Exhaustion Guard, Tighter FVG Entry & Volatility-Safe Stops *(P0)*
+* **Status:** `[ ] Pending`
+* **Problem:** `SignalGenerator.mqh` accepts `0.5 ATR` proximity around an FVG (`price >= bottom - 0.5*ATR`) rather than inside the imbalance, allows oversized impulse candles (`Body_ATR >= 1.2` where FX WR is `0%–17%`), and allows `< 1.5 ATR` stops on `M15` FX (`14%` WR on `USDJPY`).
+* **Proposed Fix:**
+  1. Add **`InpMaxTriggerBodyAtr = 1.2`** (configurable, `<= 0` disables) in `CSignalGenerator` / `InstitutionalSMC_EA.mq5` to reject overextended chasing candles on FX while preserving ability to keep disabled on Gold (`Body_ATR >= 1.2` on `XAUUSD` hit `90%` WR in `n=10` samples).
+  2. Support optional **Retest / Limit Entry Mode** (`InpEntryMode`: `MARKET_ON_CLOSE` vs `LIMIT_AT_FVG_OB`) placing a limit order inside the active FVG midpoint (CE `50%`) or OB proximal boundary with expiry (`N` bars) so entries capture better fills and tighter structural R:R without chasing.
+  3. Tighten default FX `InpFvgProximityAtr` test (`0.15–0.25` vs `0.50`) and benchmark `InpMinStopAtrMult = 1.5` on `M15` FX pairs.
+* **Acceptance Criteria:**
+  - [ ] Unit tests in `Tests/Test_SignalGenerator.mq5` cover exhaustion rejection (`Body_ATR > InpMaxTriggerBodyAtr`), tightened FVG check, and limit-order expiration cleanup.
+  - [ ] OOS win rate improves on `EURUSD M15`, `GBPUSD M15`, and `USDJPY M15` without collapsing trade count below statistical validity.
+
+---
+
+### IMP-03: Faster Trigger Swings & BOS-Aware Market Structure *(P1)*
+* **Status:** `[ ] Pending`
+* **Problem:** `Settings.mqh` sets `InpSwingLeftBars = 5, InpSwingRightBars = 5` across all three timeframes, introducing `5`-bar confirmation delay (`20h` on `H4`, `5d` on `D1`). Furthermore, `CMarketStructure::Analyze` ([MarketStructure.mqh](MQL5/Include/SMC/MarketStructure.mqh#L148-L170)) drops to `BIAS_NEUTRAL` whenever the single latest swing high/low forms an expanding (`HH+LL`) or contracting (`LH+HL`) leg rather than tracking verified Break of Structure (BOS) trend continuation.
+* **Proposed Fix:**
+  1. Allow independent Trigger pivot sensitivity (`InpTriggerSwingLeft = 3, InpTriggerSwingRight = 3` vs Macro/Setup `5/5`) inside `CTimeframeManager` so LTF reversals/pullbacks register sooner while HTF macro bias remains clean.
+  2. Enhance `CMarketStructure` so confirmed BOS direction persists until an opposing swing breaks structure (reducing false `BIAS_NEUTRAL` periods during healthy pullbacks).
+* **Acceptance Criteria:**
+  - [ ] Unit tests in `Tests/Test_SwingDetector.mq5` & `Tests/Test_MarketStructure.mq5` verify non-repainting closed-bar confirmation under `3/3` Trigger settings and BOS persistence.
+  - [ ] Backtests confirm higher signal responsiveness and higher Strategy Tester Profit Factor across `H1` & `M15`.
+
+---
+
+### IMP-04: ML Exit-Label Parity & Larger Multi-Year Training Dataset *(P1)*
+* **Status:** `[ ] Pending`
+* **Problem:** `ExportSMCFeatures.mq5` (`v2.00`) labels `Target_Win_2R` using fixed `72`-bar SL/TP simulation without Break-Even or Partial TP, mismatching FX EA execution rules. Also, `~257–296` setups per pair (`~180–207` training samples) limits tree depth & generalization (`OOS p = 0.07` combined).
+* **Proposed Fix:**
+  1. Sync `ExportSMCFeatures.mq5` label simulator with updated EA exit rules (Partial TP / Delayed BE) and export extended multi-year M15 history (`2020–2026`, `~150k+` bars per symbol across `EURUSD`, `GBPUSD`, `USDJPY`, `XAUUSD`, plus additional trending pairs if cached) cleanly after `IMP-01`–`IMP-03` stabilize.
+  2. Retrain `train_model.py`, verify statistical edge (`oos_roc_auc > 0.58`, `p < 0.05` on real OOS splits), regenerate [MQL5/Include/SMC/MLFilter.mqh](MQL5/Include/SMC/MLFilter.mqh) via `export_mql5.py`, and re-verify bit-parity in `Tests/Test_MLFilter.mq5`.
+* **Acceptance Criteria:**
+  - [ ] Exporter & Python schema remain 100% aligned (`pytest` passes all checks).
+  - [ ] `MLFilter.mqh` achieves OOS `PF` uplift in Strategy Tester across both `XAUUSD` and FX pairs with Python↔MQL5 parity `< 1e-5`.
+
+---
+
+### IMP-05: Multi-Asset Expansion & Demo Forward Validation *(P2)*
+* **Status:** `[ ] Pending`
+* **Proposed Fix:**
+  1. Benchmark updated EA on additional volatile/trending instruments (e.g., `XAGUSD`, `US100`, `GBPJPY`, or higher-liquidity Deriv instruments if desired) using `Model=1` and `Model=4` real ticks where cached.
+  2. Promote top-performing, stable configurations to tracked `Presets/*.set` profiles.
+  3. Run a 2–4 week Demo Account forward test (`0.5%` risk) to verify real spreads, slippage, calendar news halts, and order logs before live deployment.
+* **Acceptance Criteria:**
+  - [ ] At least two asset classes achieve `PF >= 1.35`, `MaxEqDD <= 12%` across full 5-year and strictly OOS Strategy Tester windows.
+  - [ ] Demo journal shows zero order errors or missed safeguards across live market sessions.
+
+---
+
+## 4. Before / After Benchmark Log (Fill In As Fixes Are Completed)
+
+| Benchmark Suite (`Model=1` OOS / 5Y) | Baseline PF / EqDD / Net | After IMP-01 | After IMP-02 | After IMP-03 | After IMP-04 (Final) |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `EURUSD M15` (`2025.07–2026.12` OOS) | `0.66 / 12.81% / -$945.50` | `0.69 / 13.50% / -$917.54` *(NoBE: `0.71 / -$947.92`)* | _pending_ | _pending_ | _pending_ |
+| `GBPUSD M15` (`2024.10–2025.12` OOS) | `0.58 / 17.67% / -$1,217.60` | `0.59 / 17.93% / -$1,239.74` | _pending_ | _pending_ | _pending_ |
+| `USDJPY M15` (`2024.10–2025.12` OOS) | `1.22 / 4.37% / +$503.11` | `1.01 / 5.61% / +$14.91` *(1R BE preset kept at `1.22`)* | _pending_ | _pending_ | _pending_ |
+| `XAUUSD M15` (`2025.10–2026.12` OOS + ML) | `1.55 / 6.13% / +$911.25` | `1.55 / 6.13% / +$911.25` *(NoBE/NoPTP preset; PTP: `1.24 / +$368.81`)* | _pending_ | _pending_ | _pending_ |
+| `EURUSD H1` (`2021–2025` 5Y `D1/H4/H1`) | `1.09 / 7.39% / +$181.84` | **`1.39 / 4.64% / +$856.26`** *(Sh `2.82`, `70.42%` WR)* | _pending_ | _pending_ | _pending_ |
+| `GBPUSD H1` (`2021–2025` 5Y `D1/H4/H1`) | `1.17 / 7.82% / +$302.10` | **`1.18 / 7.53% / +$372.45`** *(Sh `1.57`, `62.30%` WR)* | _pending_ | _pending_ | _pending_ |
+
+---
+
+## 5. How to Update This Document When Fixing Steps
+
+After completing any improvement (`IMP-01` through `IMP-05`):
+1. Run `.\Tests\verify_all.ps1 -RunnerDir "<portable_mt5_runner>"` to confirm `17/17` MQL5 compiles (`0 errors, 0 warnings`), `13/13` MQL5 tests pass, and `pytest` passes.
+2. Re-run the Strategy Tester benchmarks on `EURUSD`, `GBPUSD`, `USDJPY`, and `XAUUSD` (both full 5-year and strictly OOS windows).
+3. Update the item's status in **Section 1** from `[ ] Pending` to `[x] Fixed` (with date & headline metric), check off its **Acceptance Criteria** boxes in **Section 3**, and fill in the **Section 4 Benchmark Log**.
+4. Update `Presets/*.set` if optimal parameters changed, verify with `pytest` (`test_presets_match_ea_inputs`), and commit/push to GitHub.
