@@ -40,6 +40,9 @@ input bool            InpRequireSetupHarmony = true;            // Require Tier 
 input bool            InpRequireFVGMitigation= true;            // Require Active FVG or Trigger OB Mitigation
 input bool            InpRequireSweepOrCHoCH = false;           // Require Liquidity Sweep or CHoCH (no plain pullbacks)
 input bool            InpRequireCandleConfirm= true;            // Require Closed Trigger Bar Momentum Confirmation
+input double          InpMaxTriggerBodyAtr   = 1.2;             // Max Trigger Candle Body ATR (<=0 disables exhaustion guard)
+input bool            InpUseLimitEntry       = false;           // Place Limit Retest at FVG/OB Edge When Price Extended
+input int             InpLimitExpiryBars     = 4;               // Pending Limit Order Expiry (Trigger Bars)
 input bool            InpUseMLFilter         = false;           // Enable Native GBDT ML Trade Filter
 input double          InpMLMinProbability    = 0.0;             // ML Probability Threshold (<=0 uses calibrated default)
 input double          InpFvgProximityAtr     = 0.5;             // FVG / OB Proximity Tolerance (ATR)
@@ -137,6 +140,22 @@ int CountOpenPositions()
    {
       if(PositionGetSymbol(i) == _Symbol && PositionGetInteger(POSITION_MAGIC) == (long)InpMagicNumber)
          count++;
+   }
+   return count;
+}
+
+int CountPendingOrders()
+{
+   int count = 0;
+   for(int i = OrdersTotal() - 1; i >= 0; i--)
+   {
+      ulong ticket = OrderGetTicket(i);
+      if(ticket > 0 &&
+         OrderGetString(ORDER_SYMBOL) == _Symbol &&
+         OrderGetInteger(ORDER_MAGIC) == (long)InpMagicNumber)
+      {
+         count++;
+      }
    }
    return count;
 }
@@ -246,6 +265,7 @@ int OnInit()
    g_signalGenerator.SetRequireFVGOrSweep(true);
    g_signalGenerator.SetRequireSweepOrCHoCH(InpRequireSweepOrCHoCH);
    g_signalGenerator.SetRequireRejectionCandle(InpRequireCandleConfirm);
+   g_signalGenerator.SetMaxTriggerBodyAtr(InpMaxTriggerBodyAtr);
 
    g_mlFilter.SetEnabled(InpUseMLFilter);
    g_mlFilter.SetThresholdOverride(InpMLMinProbability);
@@ -433,8 +453,8 @@ void OnTick()
    if(TerminalInfoInteger(TERMINAL_TRADE_ALLOWED) == 0 || MQLInfoInteger(MQL_TRADE_ALLOWED) == 0)
       return;
 
-   // Position Cap Check
-   if(CountOpenPositions() >= InpMaxOpenPositions)
+   // Position & Pending Order Cap Check
+   if((CountOpenPositions() + CountPendingOrders()) >= InpMaxOpenPositions)
       return;
 
    if(atr <= 0.0)
@@ -454,25 +474,53 @@ void OnTick()
    if(InpUseMLFilter && !g_mlFilter.EvaluateSetup(_Symbol, g_mtfManager, atr, setup, mlProb, mlThresh))
       return;
 
-   // 7. Dynamic Risk Sizing & Resilient Order Execution
+   // 7. Dynamic Risk Sizing & Resilient Order Execution (Market or FVG/OB Limit Retest)
    bool isBuy = (setup.direction == SIGNAL_BUY);
-   double lots = g_riskManager.CalculateLotSize(_Symbol, setup.entryPrice, setup.stopLoss, InpRiskPercent, isBuy);
+   double limitPrice = 0.0;
+   bool placeLimit = false;
+   if(InpUseLimitEntry &&
+      g_signalGenerator.SuggestLimitEntryPrice(g_mtfManager, _Symbol, isBuy, setup.entryPrice, atr, 1.5, limitPrice))
+   {
+      double riskDist = isBuy ? (limitPrice - setup.stopLoss) : (setup.stopLoss - limitPrice);
+      double minDist  = atr * InpMinStopAtrMult;
+      if(riskDist >= minDist)
+         placeLimit = true;
+   }
+
+   double orderEntry = placeLimit ? limitPrice : setup.entryPrice;
+   double lots = g_riskManager.CalculateLotSize(_Symbol, orderEntry, setup.stopLoss, InpRiskPercent, isBuy);
    if(lots <= 0.0)
       return;
 
-   if(g_riskManager.ExecuteOrderWithRetry(g_trade, _Symbol, isBuy, lots,
-                                          setup.stopLoss, setup.takeProfit,
-                                          InpTradeComment, InpMaxOrderRetries, InpMaxSlippagePoints))
+   bool executed = false;
+   if(placeLimit)
+   {
+      int tfSecs = PeriodSeconds(_Period);
+      if(tfSecs <= 0) tfSecs = 900;
+      datetime expiry = TimeCurrent() + (datetime)(tfSecs * MathMax(1, InpLimitExpiryBars));
+      executed = g_riskManager.ExecuteLimitOrderWithRetry(g_trade, _Symbol, isBuy, lots,
+                                                          orderEntry, setup.stopLoss, setup.takeProfit,
+                                                          expiry, InpTradeComment, InpMaxOrderRetries, InpMaxSlippagePoints);
+   }
+   else
+   {
+      executed = g_riskManager.ExecuteOrderWithRetry(g_trade, _Symbol, isBuy, lots,
+                                                     setup.stopLoss, setup.takeProfit,
+                                                     InpTradeComment, InpMaxOrderRetries, InpMaxSlippagePoints);
+   }
+
+   if(executed)
    {
       g_lastTradedSignalTime = setup.signalTime;
       g_lastTradedBarTime    = g_lastBarTime;
       PersistLastTradedTimes();
 
-      Print(StringFormat("[IMSF EA EXECUTED] %s #%I64u | Lots=%.2f | Entry=%.5f | SL=%.5f | TP=%.5f | %s%s",
+      Print(StringFormat("[IMSF EA EXECUTED] %s%s #%I64u | Lots=%.2f | Entry=%.5f | SL=%.5f | TP=%.5f | %s%s",
                          (isBuy ? "BUY" : "SELL"),
+                         (placeLimit ? "_LIMIT" : ""),
                          g_trade.ResultOrder(),
                          lots,
-                         setup.entryPrice,
+                         orderEntry,
                          setup.stopLoss,
                          setup.takeProfit,
                          setup.reason,

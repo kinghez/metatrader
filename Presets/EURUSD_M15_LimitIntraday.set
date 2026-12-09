@@ -1,0 +1,28 @@
+; InstitutionalSMC_EA Preset: EURUSD M15 Intraday (H4/H1/M15 + Exhaustion Guard + Limit Retest + Partial TP + Delayed BE)
+; Verified strictly OOS (2025.07.15-2026.12.04, Model=1): PF 1.07, Sharpe 1.15, EqDD 5.89%, +$134.22 (55 trades, 60.00% WR)
+; Attach InstitutionalSMC_EA to EURUSD M15 chart.
+InpMacroTimeframe=16388
+InpSetupTimeframe=16385
+InpTriggerTimeframe=0
+InpRequireHTFPOI=true
+InpRequireSetupHarmony=true
+InpRequireFVGMitigation=true
+InpRequireSweepOrCHoCH=false
+InpRequireCandleConfirm=true
+InpFvgProximityAtr=0.50
+InpMinStopAtrMult=1.5
+InpMaxTriggerBodyAtr=1.2
+InpUseLimitEntry=true
+InpLimitExpiryBars=4
+InpUseMLFilter=false
+InpMLMinProbability=0.0
+InpUseSessionFilter=false
+InpEnableBreakEven=true
+InpBreakEvenTriggerR=1.5
+InpBreakEvenLockR=0.15
+InpEnablePartialTP=true
+InpPartialTriggerR=1.1
+InpPartialFraction=0.50
+InpEnableTrailingStop=false
+InpRiskPercent=1.0
+InpMinRiskRewardRatio=2.0

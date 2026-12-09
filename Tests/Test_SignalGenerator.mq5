@@ -227,6 +227,39 @@ void OnStart()
    Print("[PASS] Test 5: Live CTimeframeManager integration executed cleanly.");
    testsPassed++;
 
+   // -----------------------------------------------------------------
+   // Test 6: IMP-02 Exhaustion Candle Guard & FVG Limit Retest Pricing
+   // -----------------------------------------------------------------
+   bool exhTrue  = CSignalGenerator::IsCandleExhausted(1.10000, 1.10150, 0.0010, 1.2); // 1.5 ATR > 1.2
+   bool exhFalse = CSignalGenerator::IsCandleExhausted(1.10000, 1.10080, 0.0010, 1.2); // 0.8 ATR <= 1.2
+   bool exhOff   = CSignalGenerator::IsCandleExhausted(1.10000, 1.10250, 0.0010, 0.0); // Disabled
+
+   double limOut = 0.0;
+   // trigBuy has bullFvg [1.09950..1.10100]; price 1.10220 sits 1.2 ATR above FVG top
+   bool limSuggest = sigGen.SuggestLimitEntryPriceFromData(trigBuy, &setupBuy, "EURUSD", true,
+                                                           1.10220, 0.0010, 1.5, limOut);
+   double limInside = 0.0;
+   // Price 1.10040 is already inside bullFvg -> should return false (immediate market entry)
+   bool limInFvg = sigGen.SuggestLimitEntryPriceFromData(trigBuy, &setupBuy, "EURUSD", true,
+                                                         1.10040, 0.0010, 1.5, limInside);
+
+   bool retReq = CRiskManager::IsTransientRetcode(TRADE_RETCODE_REQUOTE);
+   bool retBad = CRiskManager::IsTransientRetcode(TRADE_RETCODE_INVALID_VOLUME);
+
+   if(exhTrue && !exhFalse && !exhOff &&
+      limSuggest && MathAbs(limOut - 1.10100) < 0.00002 && !limInFvg &&
+      retReq && !retBad)
+   {
+      Print(StringFormat("[PASS] Test 6: IMP-02 exhaustion guard, FVG retest limit=%.5f, & retcode classifier validated.", limOut));
+      testsPassed++;
+   }
+   else
+   {
+      Print(StringFormat("[FAIL] Test 6: IMP-02 mismatch | exh=%d/%d/%d lim=%d(%.5f) inFvg=%d ret=%d/%d",
+                         exhTrue, exhFalse, exhOff, limSuggest, limOut, limInFvg, retReq, retBad));
+      testsFailed++;
+   }
+
    macroBuy.ClearAll();
    setupBuy.ClearAll();
    trigBuy.ClearAll();

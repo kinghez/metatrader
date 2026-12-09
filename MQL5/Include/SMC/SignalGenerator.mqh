@@ -34,6 +34,7 @@ private:
    bool                 m_requireFVGOnly;
    bool                 m_requireSweepOrCHoCH;
    bool                 m_requireRejectionCandle;
+   double               m_maxTriggerBodyAtr;
 
    // Checks whether price is inside or immediately reactive from an aligned Zone or OB
    bool HasAlignedPOIContext(const CMarketData &data,
@@ -159,7 +160,8 @@ public:
       m_requireSetupAlignment(false),
       m_requireFVGOnly(false),
       m_requireSweepOrCHoCH(false),
-      m_requireRejectionCandle(true)
+      m_requireRejectionCandle(true),
+      m_maxTriggerBodyAtr(0.0)
    {
    }
 
@@ -182,6 +184,112 @@ public:
    void SetRequireFVGOnly(const bool req)        { m_requireFVGOnly = req; }
    void SetRequireSweepOrCHoCH(const bool req)   { m_requireSweepOrCHoCH = req; }
    void SetRequireRejectionCandle(const bool req){ m_requireRejectionCandle = req; }
+   void SetMaxTriggerBodyAtr(const double mult)  { m_maxTriggerBodyAtr = MathMax(0.0, mult); }
+
+   static bool IsCandleExhausted(const double open, const double close, const double atr, const double maxBodyAtr)
+   {
+      if(maxBodyAtr <= 0.0 || atr <= 0.0)
+         return false;
+      return ((MathAbs(close - open) / atr) > maxBodyAtr);
+   }
+
+   static bool ScanTierRetestEdge(const CMarketData &tierData,
+                                  const bool isBuy,
+                                  const double currentPrice,
+                                  const double minDist,
+                                  const double maxDist,
+                                  bool &found,
+                                  double &bestDist,
+                                  double &bestPx)
+   {
+      for(int i = 0; i < tierData.TotalFVGs(); i++)
+      {
+         SFairValueGap fvg;
+         if(!tierData.GetFVG(i, fvg) || fvg.state == STATE_MITIGATED || fvg.isBullish != isBuy)
+            continue;
+         if(currentPrice >= fvg.bottomPrice && currentPrice <= fvg.topPrice)
+            return false; // Already inside FVG -> market execution is immediate
+         double edge = isBuy ? fvg.topPrice : fvg.bottomPrice;
+         double dist = isBuy ? (currentPrice - edge) : (edge - currentPrice);
+         if(dist >= minDist && dist <= maxDist && dist < bestDist)
+         {
+            bestDist = dist;
+            bestPx   = edge;
+            found    = true;
+         }
+      }
+
+      for(int i = 0; i < tierData.TotalOrderBlocks(); i++)
+      {
+         SOrderBlock ob;
+         if(!tierData.GetOrderBlock(i, ob) || ob.isMitigated || ob.isBullish != isBuy)
+            continue;
+         if(currentPrice >= ob.lowPrice && currentPrice <= ob.highPrice)
+            return false; // Already inside OB
+         double edge = isBuy ? ob.highPrice : ob.lowPrice;
+         double dist = isBuy ? (currentPrice - edge) : (edge - currentPrice);
+         if(dist >= minDist && dist <= maxDist && dist < bestDist)
+         {
+            bestDist = dist;
+            bestPx   = edge;
+            found    = true;
+         }
+      }
+      return true;
+   }
+
+   // Finds proximal aligned FVG/OB edge below ask (Buy) or above bid (Sell) from explicit snapshots
+   bool SuggestLimitEntryPriceFromData(const CMarketData &triggerData,
+                                       const CMarketData *setupData,
+                                       const string symbol,
+                                       const bool isBuy,
+                                       const double currentPrice,
+                                       const double atr,
+                                       const double maxPullbackAtr,
+                                       double &outLimitPrice) const
+   {
+      outLimitPrice = 0.0;
+      if(atr <= 0.0 || currentPrice <= 0.0 || maxPullbackAtr <= 0.0)
+         return false;
+
+      double point    = SymbolInfoDouble(symbol, SYMBOL_POINT);
+      long   stopsLvl = SymbolInfoInteger(symbol, SYMBOL_TRADE_STOPS_LEVEL);
+      double minDist  = MathMax((double)stopsLvl * point, point * 5.0);
+      double maxDist  = atr * maxPullbackAtr;
+      int    digits   = (int)SymbolInfoInteger(symbol, SYMBOL_DIGITS);
+      if(digits <= 0) digits = 5;
+
+      bool   found    = false;
+      double bestDist = maxDist + 1.0;
+      double bestPx   = 0.0;
+
+      if(!ScanTierRetestEdge(triggerData, isBuy, currentPrice, minDist, maxDist, found, bestDist, bestPx))
+         return false;
+
+      if(setupData != NULL &&
+         !ScanTierRetestEdge(*setupData, isBuy, currentPrice, minDist, maxDist, found, bestDist, bestPx))
+         return false;
+
+      if(found)
+         outLimitPrice = NormalizeDouble(bestPx, digits);
+      return found;
+   }
+
+   // Finds proximal aligned FVG/OB edge below ask (Buy) or above bid (Sell) for pullback limit entry
+   bool SuggestLimitEntryPrice(CTimeframeManager &mtf,
+                               const string symbol,
+                               const bool isBuy,
+                               const double currentPrice,
+                               const double atr,
+                               const double maxPullbackAtr,
+                               double &outLimitPrice) const
+   {
+      CMarketData* triggerData = mtf.GetTriggerData();
+      if(triggerData == NULL)
+         return false;
+      return SuggestLimitEntryPriceFromData(*triggerData, mtf.GetSetupData(),
+                                            symbol, isBuy, currentPrice, atr, maxPullbackAtr, outLimitPrice);
+   }
 
    //+------------------------------------------------------------------+
    //| Deterministic Setup Evaluation from Explicit Tier Snapshots      |
@@ -386,17 +494,25 @@ public:
       bool hasSell = EvaluateSetupFromData(symbol, false, *macroData, *setupData, *triggerData,
                                            tick.bid, tick.ask, atr, baseScore, hasSweep, sweep, hasCHoCH, chochDir, sellSig);
 
-      // Avoid entering counter to the closing trigger candle (no catching falling knives)
-      if(m_requireRejectionCandle && (hasBuy || hasSell))
+      // Avoid entering counter to closing bar or chasing over-extended impulse candles (IMP-02)
+      if((m_requireRejectionCandle || m_maxTriggerBodyAtr > 0.0) && (hasBuy || hasSell))
       {
          MqlRates bar1[];
          ArraySetAsSeries(bar1, true);
          if(CopyRates(symbol, mtf.TriggerTimeframe(), 1, 1, bar1) == 1)
          {
-            if(hasBuy  && bar1[0].close <= bar1[0].open)
-               hasBuy = false;
-            if(hasSell && bar1[0].close >= bar1[0].open)
+            if(IsCandleExhausted(bar1[0].open, bar1[0].close, atr, m_maxTriggerBodyAtr))
+            {
+               hasBuy  = false;
                hasSell = false;
+            }
+            if(m_requireRejectionCandle)
+            {
+               if(hasBuy  && bar1[0].close <= bar1[0].open)
+                  hasBuy = false;
+               if(hasSell && bar1[0].close >= bar1[0].open)
+                  hasSell = false;
+            }
          }
       }
 

@@ -549,6 +549,15 @@ public:
       return true;
    }
 
+   static bool IsTransientRetcode(const uint retcode)
+   {
+      return (retcode == TRADE_RETCODE_REQUOTE ||
+              retcode == TRADE_RETCODE_PRICE_CHANGED ||
+              retcode == TRADE_RETCODE_PRICE_OFF ||
+              retcode == TRADE_RETCODE_TIMEOUT ||
+              retcode == TRADE_RETCODE_CONNECTION);
+   }
+
    //+------------------------------------------------------------------+
    //| Resilient Order Execution with Requote / Slippage Retry Loop     |
    //+------------------------------------------------------------------+
@@ -591,16 +600,75 @@ public:
             return true;
 
          uint retcode = trade.ResultRetcode();
-         bool transient = (retcode == TRADE_RETCODE_REQUOTE ||
-                           retcode == TRADE_RETCODE_PRICE_CHANGED ||
-                           retcode == TRADE_RETCODE_PRICE_OFF ||
-                           retcode == TRADE_RETCODE_TIMEOUT ||
-                           retcode == TRADE_RETCODE_CONNECTION);
-
          Print(StringFormat("[EXECUTION RETRY %d/%d] Retcode=%u (%s)",
                             attempt, maxRetries, retcode, trade.ResultRetcodeDescription()));
 
-         if(!transient)
+         if(!IsTransientRetcode(retcode))
+            return false;
+
+         if(!isTester && attempt < maxRetries)
+            Sleep(100);
+      }
+
+      return false;
+   }
+
+   //+------------------------------------------------------------------+
+   //| Resilient Pending Limit Order Placement (IMP-02 Retest Entry)    |
+   //+------------------------------------------------------------------+
+   bool ExecuteLimitOrderWithRetry(CTrade &trade,
+                                   const string symbol,
+                                   const bool isBuy,
+                                   const double lots,
+                                   const double limitPrice,
+                                   const double sl,
+                                   const double tp,
+                                   const datetime expiration,
+                                   const string comment,
+                                   const int maxRetries = 3,
+                                   const int slippagePoints = 15) const
+   {
+      if(lots <= 0.0 || limitPrice <= 0.0)
+         return false;
+
+      int    digits  = (int)SymbolInfoInteger(symbol, SYMBOL_DIGITS);
+      if(digits <= 0) digits = 5;
+      double point   = SymbolInfoDouble(symbol, SYMBOL_POINT);
+      long   stops   = SymbolInfoInteger(symbol, SYMBOL_TRADE_STOPS_LEVEL);
+      double minDist = MathMax((double)stops * point, point * 5.0);
+
+      trade.SetDeviationInPoints((ulong)MathMax(1, slippagePoints));
+      bool isTester = (MQLInfoInteger(MQL_TESTER) != 0 || MQLInfoInteger(MQL_OPTIMIZATION) != 0);
+
+      for(int attempt = 1; attempt <= MathMax(1, maxRetries); attempt++)
+      {
+         MqlTick tick;
+         if(!SymbolInfoTick(symbol, tick))
+            continue;
+
+         double normLimit = NormalizeDouble(limitPrice, digits);
+         if(isBuy && normLimit > (tick.ask - minDist))
+            return false;
+         if(!isBuy && normLimit < (tick.bid + minDist))
+            return false;
+
+         double normSL = sl;
+         double normTP = tp;
+         if(!ValidateTradeStops(symbol, isBuy, normLimit, normSL, normTP))
+            return false;
+
+         ENUM_ORDER_TYPE_TIME expType = (expiration > TimeCurrent()) ? ORDER_TIME_SPECIFIED : ORDER_TIME_GTC;
+         bool ok = isBuy ? trade.BuyLimit(lots, normLimit, symbol, normSL, normTP, expType, expiration, comment)
+                         : trade.SellLimit(lots, normLimit, symbol, normSL, normTP, expType, expiration, comment);
+
+         if(ok)
+            return true;
+
+         uint retcode = trade.ResultRetcode();
+         Print(StringFormat("[LIMIT RETRY %d/%d] Retcode=%u (%s)",
+                            attempt, maxRetries, retcode, trade.ResultRetcodeDescription()));
+
+         if(!IsTransientRetcode(retcode))
             return false;
 
          if(!isTester && attempt < maxRetries)
