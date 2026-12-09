@@ -4,9 +4,9 @@
 **Project Codename:** `InstitutionalSMC`  
 **Target Platform:** MetaTrader 5 (MQL5) & Python (Research / ML)  
 **Architecture:** Modular, Event-Driven, Headless-First OOP Framework  
-**Current Status:** Phase 13 — Native GBDT Trade Filter (`MLFilter.mqh`) Integrated & Verified (`XAUUSD` OOS PF `1.25->1.55`, DD `9.08%->6.13%`; `diff <= 5.85e-8`)  
-**Document Version:** 1.0.3  
-**Last Updated:** 2026-12-08  
+**Current Status:** Phase 13 — Verified Per-Asset `.set` Presets (`Presets/`), `D1/H4/H1` FX Swing Benchmarks, & Unified `Tests/verify_all.ps1` Runner  
+**Document Version:** 1.0.4  
+**Last Updated:** 2026-12-09  
 
 ---
 
@@ -434,17 +434,20 @@ Assemble all engines into the flagship autonomous trading robot (`InstitutionalS
 * `MQL5/Include/SMC/SignalGenerator.mqh`: High-confluence entry rules combining HTF bias, LTF sweep/CHoCH, and FVG mitigation. *(Implemented, updated with `SYMBOL_TRADE_STOPS_LEVEL` stop floor, & verified in `Test_SignalGenerator` 5/5)*
 * Strategy Tester evaluations across target pairs (`EURUSD`, `GBPUSD`, `USDJPY`, `AUDUSD`, `XAUUSD`):
   * **Real-Tick (`Model=4`, `2026.02.01–2026.11.29`)**: `EURUSD M15` (`H4/H1/M15`) achieved `PF=1.12`, `MaxEqDD=8.57%`, `+$213.70` (`40` trades, `52.50%` win rate); `EURUSD M15` (`D1/H4/M15`) reached `PF=1.87`, `MaxEqDD=2.73%`, `+$541.88` (`13` trades, `53.85%` win rate).
-  * **Real-Tick (`Model=4`, `2026.10.01–2026.11.30`, `InpRequireHTFPOI=true`, `InpUseMLFilter=true`)**: `EURUSD M15` (`H4/H1/M15`) reached `PF=2.26`, `MaxEqDD=1.51%`, `BalDD=1.00%`, `+$126.24` (`4` trades, `75.00%` win rate).
+  * **Real-Tick (`Model=4`, `2026.10.01–2026.11.30`, `InpRequireHTFPOI=true`, `InpUseMLFilter=true`)**: `EURUSD M15` (`H4/H1/M15`) reached `PF=2.26`, `MaxEqDD=1.51%`, `BalDD=1.00%`, `+$126.24` (`4` trades, `75.00%` win rate). `GBPUSD M15` (`2026.11.01–2026.11.30`, `2` trades): `50.00%` WR, `PF=0.08`, `EqDD=1.22%` (`-$92.04`).
   * **Strictly Unseen Out-Of-Sample (`Model=1`, Post-70% Train Cutoff, `InpRequireHTFPOI=true`, Baseline vs `InpUseMLFilter=true`)**:
-    * `XAUUSD M15` (`2025.10.01–2026.12.04`, `noBE`): Baseline `PF=1.25`, `Sharpe=2.48`, `MaxEqDD=9.08%`, `+$525.91` (`37` trades) -> ML (`0.35`): **`PF=1.55`, `Sharpe=5.57`, `MaxEqDD=6.13%`, `+$911.25` (`32` trades, `46.88%` WR)**.
+    * `XAUUSD M15` (`2025.10.01–2026.12.04`, `noBE`): Baseline `PF=1.25`, `Sharpe=2.48`, `MaxEqDD=9.08%`, `+$525.91` (`37` trades) -> ML (`0.35`): **`PF=1.55`, `Sharpe=5.57`, `MaxEqDD=6.13%`, `+$911.25` (`32` trades, `46.88%` WR)**. Adding `InpRequireSweepOrCHoCH=true` on top of `MLFilter` over-constrained entries (`23` trades, `PF=0.98`, `-$22.43`).
     * `GBPUSD M15` (`2024.10.01–2025.12.31`, `BE`): Baseline `PF=0.58`, `MaxEqDD=17.67%`, `-$1,217.60` (`48` trades) -> ML (`0.45`): `PF=0.79`, `MaxEqDD=9.44%`, `-$306.71` (`24` trades).
     * `USDJPY M15` (`2024.10.15–2025.12.31`, `BE`): Baseline `PF=1.22`, `Sharpe=2.61`, `MaxEqDD=4.37%`, `+$503.11` (`46` trades) -> ML (`0.32`): `PF=0.93`, `MaxEqDD=5.91%`, `-$65.67` (`19` trades).
     * `EURUSD M15` (`2025.07.15–2026.12.04`, `BE`): Baseline `PF=0.66`, `MaxEqDD=12.81%`, `-$945.50` (`50` trades) -> ML (`0.30`): `PF=0.53`, `MaxEqDD=8.17%`, `-$542.53` (`20` trades). Because ML uplift is asset-specific (`XAUUSD` strong gain vs `USDJPY` over-filtering), `InpRequireHTFPOI=true` is enabled by default while `InpUseMLFilter=false` remains an opt-in gate in `InstitutionalSMC_EA.mq5`.
   * **5-Year Benchmarks (`2021.01.01–2025.12.31`, `Model=1` 1-min OHLC, post-hardening)**:
     * `XAUUSD M15` (`H4/H1/M15 + HTFPOI + noBE`): `PF=1.27`, `MaxEqDD=14.97%`, `+$3,498.93` (`198` trades, `Sharpe=3.16`, `Recovery=2.26`); adding `RequireSweepOrCHoCH`: `PF=1.27`, `MaxEqDD=14.43%`, `+$2,864.47` (`162` trades, `Sharpe=3.43`).
     * `XAUUSD M15` (`H4/H1/M15` defaults): `PF=1.13`, `MaxEqDD=19.58%`, `+$2,525.31` (`367` trades, `Sharpe=1.58`).
-    * `EURUSD H1` (`D1/H4/H1 + HTFPOI + 1.0R BE`): `PF=1.09`, `MaxEqDD=7.39%`, `+$181.84` (`47` trades); `EURUSD M15` (`D1/H4/M15 + HTFPOI + Session 07..17 + 1.0R BE`): `PF=1.02`, `MaxEqDD=8.00%`, `+$61.95` (`57` trades).
+    * `EURUSD H1` (`D1/H4/H1 + HTFPOI + 1.0R BE`): **`PF=1.09`, `MaxEqDD=7.39%`, `+$181.84`** (`47` trades, `44.68%` WR); with `SessionFilter 07..17`: `PF=0.95`, `EqDD=6.24%` (`31` trades).
+    * `GBPUSD H1` (`D1/H4/H1 + HTFPOI + Session 07..17 + 1.0R BE`): **`PF=1.17`, `Sharpe=1.34`, `MaxEqDD=7.82%`, `+$302.10`** (`42` trades, `52.38%` WR); without session filter: `PF=1.04`, `EqDD=7.13%`, `+$106.88` (`63` trades).
+    * `USDJPY H1` (`D1/H4/H1 + HTFPOI + 1.0R BE`): `PF=0.69`, `MaxEqDD=18.81%`, `-$1,036.56` (`66` trades). *(On `D1/H4/H1` OOS `2024.10–2025.12`: `EURUSD` base `PF=0.25` vs ML `0.03` on 5t, `GBPUSD` base `0.23` vs ML `0.26` on 3t, `USDJPY` base `0.51` (17t) vs ML `4.73` (`+$375.15`, `85.71%` WR on 7t)).*
     * `EURUSD M15` (`H4/H1/M15 + HTFPOI`): `PF=0.85`, `MaxEqDD=20.61%` (vs `PF=0.77`, `DD=37.98%` without HTF POI); `USDJPY M15` (`H4/H1/M15 + HTFPOI`): `PF=0.81`, `MaxEqDD=30.62%` (`195` trades).
+  * **Verified Presets (`Presets/*.set`):** `XAUUSD_M15_ML_NoBE.set`, `GBPUSD_D1H4H1_SessionSwing.set`, `EURUSD_D1H4H1_Swing.set`, and `USDJPY_M15_Intraday.set` (validated automatically against declared EA inputs in `pytest`).
 
 #### Acceptance Criteria
 - [ ] Profit Factor $> 1.8$, Maximum Drawdown $< 12\%$ in 5-year tick backtest. *(Not met uniformly across all 5 pairs over 5 years; `EURUSD D1/H4/H1 + HTFPOI` stayed at `7.39%` DD at `PF=1.09`, `EURUSD M15 2026` real ticks reached `PF=1.87` / `DD=2.73%`, and `XAUUSD` 5Y improved to `PF=1.27` / `Sharpe=3.43` / `DD=14.43%`)*
@@ -468,9 +471,9 @@ Bridge MQL5 and Python to generate institutional datasets and train predictive m
   * `Is_Sweep_Forming` (0 or 1)
   * `Session_Phase` (Asian, London, NY)
 * Live MT5 Exports in `Python/data/`: `v2.0` `H1` (`4 x 30,020` rows = `120,080` rows / `295` setups) and `v2.0` `M15` (`4 x 99,549` rows = `398,196` rows / `1,131` setups across `EURUSD`, `GBPUSD`, `USDJPY`, `XAUUSD`).
-* `Python/backtest/`: Python backtesting and feature evaluation pipeline (`vector_backtester.py`, `smc_schema.py`). *(Updated with per-trade `Risk_Reward` payouts and causal single-row features; passing `pytest` 7/7)*
-* `Python/models/`: LightGBM / XGBoost classifier predicting trade setup win probabilities (`train_model.py`, `export_mql5.py`). *(Updated with chronological `TimeSeriesSplit` OOF threshold calibration, depth-3 regularization, and zero-dependency GBDT tree export to MQL5)*
-* `MQL5/Include/SMC/MLFilter.mqh` & `Tests/Test_MLFilter.mq5`: Native MQL5 GBDT evaluator (`CMLFilter`) routing `EURUSD`, `GBPUSD`, `USDJPY`, `XAUUSD`, and `DEFAULT` with calibrated thresholds (`0.30–0.45`) and verified Python↔MQL5 bit-parity (`diff <= 5.85e-8` XGBoost, `<= 5.91e-12` LightGBM; `Test_MLFilter` `5/5` passed).
+* `Python/backtest/`: Python backtesting and feature evaluation pipeline (`vector_backtester.py`, `smc_schema.py`). *(Updated with per-trade `Risk_Reward` payouts and causal single-row features; passing `pytest` 8/8 including preset schema validation)*
+* `Python/models/`: LightGBM / XGBoost classifier predicting trade setup win probabilities (`train_model.py`, `export_mql5.py`). *(Updated with chronological `TimeSeriesSplit` OOF threshold calibration, depth-3 regularization, and zero-dependency GBDT tree export to MQL5. Ablations confirmed canonical 21-feature M15 per-symbol sets outperform `H1` pooling `AUC=0.471`, `M15+H1` pooling `AUC=0.486`, `Has_HTF_POI==1`-only subsets, and multi-bar `ext27` feature expansion on FX.)*
+* `MQL5/Include/SMC/MLFilter.mqh`, `Tests/Test_MLFilter.mq5`, & `Tests/verify_all.ps1`: Native MQL5 GBDT evaluator (`CMLFilter`) routing `EURUSD`, `GBPUSD`, `USDJPY`, `XAUUSD`, and `DEFAULT` with calibrated thresholds (`0.30–0.45`), Python↔MQL5 parity (`diff <= 5.85e-8` XGBoost, `<= 5.91e-12` LightGBM), and unified automated compiler/test runner covering all 17 MQL5 build targets, all 13 `Test_*.mq5` scripts, and `pytest`.
 
 #### Acceptance Criteria
 - [x] Export script produces standardized CSV data matching Python schema. *(Verified via `ExportSMCFeatures.ex5` inside MT5 across M15/H1 and validated with `validate_feature_dataframe(..., require_full_export=True)`)*

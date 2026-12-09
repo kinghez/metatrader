@@ -148,3 +148,28 @@ def test_export_mql5_parity_and_header_generation(tmp_path) -> None:
     assert "class CMLFilter" in text
     assert "EvalMLModel_EURUSD" in text
     assert "EvalMLModel_DEFAULT" in text
+
+
+def test_presets_match_ea_inputs() -> None:
+    import re
+
+    root = Path(__file__).resolve().parents[2]
+    ea_src = (root / "MQL5" / "Experts" / "InstitutionalSMC_EA.mq5").read_text(encoding="utf-8")
+    settings_src = (root / "MQL5" / "Include" / "SMC" / "Settings.mqh").read_text(encoding="utf-8")
+    declared = set(
+        re.findall(r"\binput\s+(?:[A-Za-z0-9_]+\s+)+([A-Za-z0-9_]+)\s*=", ea_src + "\n" + settings_src)
+    )
+    assert "InpUseMLFilter" in declared
+    assert "InpRequireHTFPOI" in declared
+
+    preset_files = sorted((root / "Presets").glob("*.set"))
+    assert len(preset_files) >= 4
+    for pfile in preset_files:
+        for raw_line in pfile.read_text(encoding="utf-8").splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith(";"):
+                continue
+            assert "=" in line, f"Malformed preset line in {pfile.name}: {line}"
+            key, val = line.split("=", 1)
+            assert key.strip() in declared, f"Unknown EA input '{key}' in {pfile.name}"
+            assert val.strip() != "", f"Empty value for '{key}' in {pfile.name}"

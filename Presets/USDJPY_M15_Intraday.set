@@ -1,0 +1,18 @@
+; InstitutionalSMC_EA Preset: USDJPY M15 Intraday (H4/H1/M15 Baseline + 1.0R Break-Even)
+; Verified strictly OOS (2024.10.15-2025.12.31, Model=1): PF 1.22, Sharpe 2.61, EqDD 4.37%, +$503.11 (46 trades, 52.17% WR)
+; Attach InstitutionalSMC_EA to USDJPY M15 chart.
+InpMacroTimeframe=16388
+InpSetupTimeframe=16385
+InpTriggerTimeframe=0
+InpRequireHTFPOI=true
+InpRequireSetupHarmony=true
+InpRequireFVGMitigation=true
+InpRequireSweepOrCHoCH=false
+InpRequireCandleConfirm=true
+InpUseMLFilter=false
+InpMLMinProbability=0.0
+InpUseSessionFilter=false
+InpEnableBreakEven=true
+InpEnableTrailingStop=false
+InpRiskPercent=1.0
+InpMinRiskRewardRatio=2.0

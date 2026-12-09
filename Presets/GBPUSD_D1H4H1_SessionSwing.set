@@ -1,0 +1,20 @@
+; InstitutionalSMC_EA Preset: GBPUSD H1 Session Swing (D1/H4/H1 + 07:00-17:00 Session Gate + 1.0R Break-Even)
+; Verified 5-Year (2021.01.01-2025.12.31, Model=1): PF 1.17, Sharpe 1.34, EqDD 7.82%, +$302.10 (42 trades, 52.38% WR)
+; Attach InstitutionalSMC_EA to GBPUSD H1 chart.
+InpMacroTimeframe=16408
+InpSetupTimeframe=16388
+InpTriggerTimeframe=0
+InpRequireHTFPOI=true
+InpRequireSetupHarmony=true
+InpRequireFVGMitigation=true
+InpRequireSweepOrCHoCH=false
+InpRequireCandleConfirm=true
+InpUseMLFilter=false
+InpMLMinProbability=0.0
+InpUseSessionFilter=true
+InpSessionStartHour=7
+InpSessionEndHour=17
+InpEnableBreakEven=true
+InpEnableTrailingStop=false
+InpRiskPercent=1.0
+InpMinRiskRewardRatio=2.0

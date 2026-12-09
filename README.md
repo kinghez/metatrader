@@ -50,17 +50,41 @@ metatrader/
 │   │   ├── NewsFilter.mqh
 │   │   ├── SpreadFilter.mqh
 │   │   ├── SignalGenerator.mqh
+│   │   ├── MLFilter.mqh           # Native GBDT (LightGBM/XGBoost) filter
 │   │   ├── Dashboard.mqh
 │   │   └── ObjectManager.mqh  # Isolated drawing engine
 │   └── Scripts/               # Utility scripts & feature exporters
 │
+├── Presets/                   # Verified per-asset EA .set profiles
 ├── Python/                    # ML & quantitative backtesting suite
 │   ├── data/
-│   ├── models/
+│   ├── models/                # train_model.py & export_mql5.py
 │   └── backtest/
 │
-└── Tests/                     # Unit test scripts for MQL5
+└── Tests/                     # Unit test scripts & verify_all.ps1 runner
 ```
+
+---
+
+## ⚙️ Verified Asset Presets (`Presets/`)
+
+Strategy Tester and OOS evaluations show that Gold (`XAUUSD`) and FX pairs respond differently to tight break-even stops and higher-timeframe swing filtering. Ready-to-load `.set` profiles live in `Presets/`:
+
+| Preset File | Target Chart | Key Behavior | Verified Result |
+| :--- | :--- | :--- | :--- |
+| `XAUUSD_M15_ML_NoBE.set` | `XAUUSD` `M15` | `H4/H1/M15`, `RequireHTFPOI=true`, `EnableBreakEven=false`, `UseMLFilter=true` | OOS `PF=1.55`, `Sharpe=5.57`, `EqDD=6.13%` (`2025.10–2026.12`) |
+| `GBPUSD_D1H4H1_SessionSwing.set` | `GBPUSD` `H1` | `D1/H4/H1`, `RequireHTFPOI=true`, `SessionFilter=true` (`07..17`), `EnableBreakEven=true` | 5Y `PF=1.17`, `Sharpe=1.34`, `EqDD=7.82%` (`2021–2025`) |
+| `EURUSD_D1H4H1_Swing.set` | `EURUSD` `H1` | `D1/H4/H1`, `RequireHTFPOI=true`, `SessionFilter=false`, `EnableBreakEven=true` | 5Y `PF=1.09`, `EqDD=7.39%` (`2021–2025`) |
+| `USDJPY_M15_Intraday.set` | `USDJPY` `M15` | `H4/H1/M15`, `RequireHTFPOI=true`, `EnableBreakEven=true`, `UseMLFilter=false` | OOS `PF=1.22`, `Sharpe=2.61`, `EqDD=4.37%` (`2024.10–2025.12`) |
+
+---
+
+## 🧪 Verification & ML Export
+
+* **Compile + Python Suite:** `.\Tests\verify_all.ps1 -CompileOnly`
+* **Full Isolated Suite (Compiles 17 targets, executes all 13 MQL5 test scripts, runs `pytest`):** `.\Tests\verify_all.ps1 -RunnerDir "<portable_mt5_runner>"`
+* **Python Research Tests:** `./Python/.venv/bin/python -m pytest -v`
+* **Regenerate MQL5 ML Trees:** `./Python/.venv/bin/python -m Python.models.export_mql5`
 
 ---
 

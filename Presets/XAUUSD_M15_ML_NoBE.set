@@ -1,0 +1,18 @@
+; InstitutionalSMC_EA Preset: XAUUSD M15 (Gold Intraday + Native LightGBM Filter)
+; Verified strictly OOS (2025.10.01-2026.12.04, Model=1): PF 1.55, Sharpe 5.57, EqDD 6.13%, +$911.25 (32 trades, 46.88% WR)
+; Attach InstitutionalSMC_EA to XAUUSD M15 chart.
+InpMacroTimeframe=16388
+InpSetupTimeframe=16385
+InpTriggerTimeframe=0
+InpRequireHTFPOI=true
+InpRequireSetupHarmony=true
+InpRequireFVGMitigation=true
+InpRequireSweepOrCHoCH=false
+InpRequireCandleConfirm=true
+InpUseMLFilter=true
+InpMLMinProbability=0.0
+InpUseSessionFilter=false
+InpEnableBreakEven=false
+InpEnableTrailingStop=false
+InpRiskPercent=1.0
+InpMinRiskRewardRatio=2.0
