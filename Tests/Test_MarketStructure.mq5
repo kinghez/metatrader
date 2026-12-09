@@ -125,6 +125,38 @@ void OnStart()
       testsFailed++;
    }
 
+   // Test 6: IMP-03 BOS-Persistent Bias During Inside Consolidation (LH + HL)
+   CMarketData consData;
+   CSwingPoint* c1 = new CSwingPoint(baseTime + 3600*1, 1.08000, 12, SWING_LOW,  0.0010); c1.SetConfirmed(true); consData.AddSwing(c1);
+   CSwingPoint* c2 = new CSwingPoint(baseTime + 3600*2, 1.09000, 10, SWING_HIGH, 0.0010); c2.SetConfirmed(true); consData.AddSwing(c2);
+   CSwingPoint* c3 = new CSwingPoint(baseTime + 3600*3, 1.08500, 8,  SWING_LOW,  0.0010); c3.SetConfirmed(true); consData.AddSwing(c3);
+   CSwingPoint* c4 = new CSwingPoint(baseTime + 3600*4, 1.10000, 6,  SWING_HIGH, 0.0010); c4.SetConfirmed(true); consData.AddSwing(c4);
+   // Append inside consolidation HL + LH without breaking structural L3
+   CSwingPoint* c5 = new CSwingPoint(baseTime + 3600*5, 1.09200, 4,  SWING_LOW,  0.0010); c5.SetConfirmed(true); consData.AddSwing(c5);
+   CSwingPoint* c6 = new CSwingPoint(baseTime + 3600*6, 1.09700, 2,  SWING_HIGH, 0.0010); c6.SetConfirmed(true); consData.AddSwing(c6);
+
+   CMarketStructure bosAnalyzer("EURUSD", PERIOD_H1);
+   bosAnalyzer.SetPersistBiasOnRange(true);
+   bosAnalyzer.Analyze(consData);
+   ENUM_TREND_BIAS persistentBias = bosAnalyzer.CurrentBias();
+
+   bosAnalyzer.SetPersistBiasOnRange(false);
+   bosAnalyzer.Analyze(consData);
+   ENUM_TREND_BIAS strictBias = bosAnalyzer.CurrentBias();
+
+   if(persistentBias == BIAS_BULLISH && strictBias == BIAS_NEUTRAL)
+   {
+      Print("[PASS] Test 6: IMP-03 BOS persistence retains BULLISH on LH+HL inside range (legacy drops NEUTRAL).");
+      testsPassed++;
+   }
+   else
+   {
+      Print(StringFormat("[FAIL] Test 6: Persistence mismatch (persist=%d vs legacy=%d).",
+                         (int)persistentBias, (int)strictBias));
+      testsFailed++;
+   }
+   consData.ClearAll();
+
    // Cleanup
    marketData.ClearAll();
 

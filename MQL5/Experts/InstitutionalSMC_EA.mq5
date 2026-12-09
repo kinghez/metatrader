@@ -34,6 +34,10 @@ input bool            InpEnableVisuals       = true;            // Render Visual
 input ENUM_TIMEFRAMES InpMacroTimeframe      = PERIOD_H4;       // Tier 1: Macro Timeframe
 input ENUM_TIMEFRAMES InpSetupTimeframe      = PERIOD_H1;       // Tier 2: Setup Timeframe
 input ENUM_TIMEFRAMES InpTriggerTimeframe    = PERIOD_CURRENT;  // Tier 3: Trigger Timeframe
+input int             InpTriggerSwingLeft    = 5;               // Tier 3 Trigger Swing Left Bars
+input int             InpTriggerSwingRight   = 5;               // Tier 3 Trigger Swing Right Bars
+input int             InpTriggerMinSwingBars = 8;               // Minimum Bars Between Trigger Swings
+input bool            InpPersistBiasOnRange  = false;           // Keep Trend Bias on Inside LH+HL Pullbacks
 input int             InpMinConfluenceScore  = 70;              // Minimum Setup Confluence Score (0-100)
 input bool            InpRequireHTFPOI       = true;            // Require Macro/Setup Zone or OB Context
 input bool            InpRequireSetupHarmony = true;            // Require Tier 2 Setup aligned with Macro bias
@@ -276,6 +280,8 @@ int OnInit()
 
    // Configure Multi-Timeframe Engine
    g_mtfManager.SetTimeframes(InpMacroTimeframe, InpSetupTimeframe, InpTriggerTimeframe);
+   g_mtfManager.SetTriggerSwingParams(InpTriggerSwingLeft, InpTriggerSwingRight, InpTriggerMinSwingBars);
+   g_mtfManager.SetStructurePersistence(InpPersistBiasOnRange);
    if(!g_mtfManager.Init(_Symbol))
    {
       Print("[IMSF EA ERROR] Failed to initialize TimeframeManager.");

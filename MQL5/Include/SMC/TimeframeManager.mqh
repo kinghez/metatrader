@@ -181,6 +181,22 @@ public:
       Init(m_symbol);
    }
 
+   // Configure independent Trigger pivot sensitivity without altering Macro/Setup stability
+   void SetTriggerSwingParams(const int leftBars, const int rightBars, const int minBarsBetween)
+   {
+      m_triggerDetector.SetLeftBars(leftBars);
+      m_triggerDetector.SetRightBars(rightBars);
+      m_triggerDetector.SetMinBarsBetween(minBarsBetween);
+   }
+
+   // Configure BOS-persistent bias across inside consolidations per tier
+   void SetStructurePersistence(const bool persistOnRange)
+   {
+      m_macroStructure.SetPersistBiasOnRange(persistOnRange);
+      m_setupStructure.SetPersistBiasOnRange(persistOnRange);
+      m_triggerStructure.SetPersistBiasOnRange(persistOnRange);
+   }
+
    //+------------------------------------------------------------------+
    //| Core MTF Pipeline: Synchronizes and processes all 3 tiers        |
    //| Macro and Setup rescan only on their own bar closes (unless empty)|

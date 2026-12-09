@@ -29,6 +29,7 @@ private:
    bool                 m_hasBearishReversal;
    ENUM_TREND_BIAS      m_lastChochDirection;
    datetime             m_lastChochTime;
+   bool                 m_persistBiasOnRange;
 
 public:
    // Default Constructor
@@ -41,7 +42,8 @@ public:
       m_hasBullishReversal(false),
       m_hasBearishReversal(false),
       m_lastChochDirection(BIAS_NEUTRAL),
-      m_lastChochTime(0)
+      m_lastChochTime(0),
+      m_persistBiasOnRange(true)
    {
       double point = SymbolInfoDouble(m_symbol, SYMBOL_POINT);
       m_epsilon = (point > 0.0) ? (point * 0.5) : 0.00001;
@@ -57,7 +59,8 @@ public:
       m_hasBullishReversal(false),
       m_hasBearishReversal(false),
       m_lastChochDirection(BIAS_NEUTRAL),
-      m_lastChochTime(0)
+      m_lastChochTime(0),
+      m_persistBiasOnRange(true)
    {
       double point = SymbolInfoDouble(m_symbol, SYMBOL_POINT);
       m_epsilon = (point > 0.0) ? (point * 0.5) : 0.00001;
@@ -78,9 +81,11 @@ public:
       m_epsilon = (point > 0.0) ? (point * 0.5) : 0.00001;
    }
 
+   void SetPersistBiasOnRange(const bool enabled) { m_persistBiasOnRange = enabled; }
+
    //+------------------------------------------------------------------+
    //| Core Analysis: Evaluates all swings in MarketData                |
-   //| Classifies HH, HL, LH, LL and sets trend bias                    |
+   //| Classifies HH, HL, LH, LL and sets trend bias (BOS-persistent)   |
    //+------------------------------------------------------------------+
    bool Analyze(CMarketData &marketData)
    {
@@ -98,76 +103,75 @@ public:
       m_hasBullishReversal = false;
       m_hasBearishReversal = false;
 
-      // Chronological pass through all swings
+      ENUM_STRUCTURE_TYPE lastHighStruct = STRUCTURE_NONE;
+      ENUM_STRUCTURE_TYPE lastLowStruct  = STRUCTURE_NONE;
+      ENUM_TREND_BIAS     chronBias      = BIAS_NEUTRAL;
+
+      // Chronological pass through all swings (preserves confirmed BOS across inside LH+HL consolidations)
       for(int i = 0; i < total; i++)
       {
          CSwingPoint* curr = marketData.GetSwing(i);
          if(CheckPointer(curr) == POINTER_INVALID || !curr.IsConfirmed())
             continue;
 
-         // Handle Swing High classification
          if(curr.SwingType() == SWING_HIGH)
          {
             if(prevHigh == NULL)
             {
+               lastHighStruct = STRUCTURE_NONE;
                curr.SetStructureType(STRUCTURE_NONE);
             }
             else
             {
-               if(curr.Price() > (prevHigh.Price() + m_epsilon))
-                  curr.SetStructureType(STRUCTURE_HH);
-               else
-                  curr.SetStructureType(STRUCTURE_LH);
+               lastHighStruct = (curr.Price() > (prevHigh.Price() + m_epsilon)) ? STRUCTURE_HH : STRUCTURE_LH;
+               curr.SetStructureType(lastHighStruct);
             }
             prevHigh = curr;
          }
-         // Handle Swing Low classification
          else if(curr.SwingType() == SWING_LOW)
          {
             if(prevLow == NULL)
             {
+               lastLowStruct = STRUCTURE_NONE;
                curr.SetStructureType(STRUCTURE_NONE);
             }
             else
             {
-               if(curr.Price() > (prevLow.Price() + m_epsilon))
-                  curr.SetStructureType(STRUCTURE_HL);
-               else
-                  curr.SetStructureType(STRUCTURE_LL);
+               lastLowStruct = (curr.Price() > (prevLow.Price() + m_epsilon)) ? STRUCTURE_HL : STRUCTURE_LL;
+               curr.SetStructureType(lastLowStruct);
             }
             prevLow = curr;
          }
+
+         if(prevHigh != NULL && prevLow != NULL)
+         {
+            bool isBullH = (lastHighStruct == STRUCTURE_HH);
+            bool isBearH = (lastHighStruct == STRUCTURE_LH);
+            bool isBullL = (lastLowStruct  == STRUCTURE_HL);
+            bool isBearL = (lastLowStruct  == STRUCTURE_LL);
+
+            if(isBullH && isBullL)
+               chronBias = BIAS_BULLISH;
+            else if(isBearH && isBearL)
+               chronBias = BIAS_BEARISH;
+            else if(isBullH && isBearL)
+               chronBias = BIAS_NEUTRAL; // Expanding swing breaks both sides -> await 2-step confirmation
+            else if(isBearH && isBullL)
+            {
+               // Inside consolidation (LH + HL): retain verified BOS trend if enabled
+               if(!m_persistBiasOnRange)
+                  chronBias = BIAS_NEUTRAL;
+            }
+            else if(isBullH)
+               chronBias = BIAS_BULLISH;
+            else if(isBearL)
+               chronBias = BIAS_BEARISH;
+            else if(!m_persistBiasOnRange)
+               chronBias = BIAS_NEUTRAL;
+         }
       }
 
-      // Determine Systemic Trend Bias based on latest confirmed High and Low
-      CSwingPoint* latestHigh = marketData.GetLatestSwing(SWING_HIGH);
-      CSwingPoint* latestLow  = marketData.GetLatestSwing(SWING_LOW);
-
-      ENUM_TREND_BIAS newBias = BIAS_NEUTRAL;
-
-      if(latestHigh != NULL && latestLow != NULL)
-      {
-         bool isBullHigh = (latestHigh.StructureType() == STRUCTURE_HH);
-         bool isBearHigh = (latestHigh.StructureType() == STRUCTURE_LH);
-         bool isBullLow  = (latestLow.StructureType()  == STRUCTURE_HL);
-         bool isBearLow  = (latestLow.StructureType()  == STRUCTURE_LL);
-
-         // Classic Trend Definitions
-         if(isBullHigh && isBullLow)
-            newBias = BIAS_BULLISH;
-         else if(isBearHigh && isBearLow)
-            newBias = BIAS_BEARISH;
-         else if(isBullHigh && isBearLow)
-            newBias = BIAS_NEUTRAL; // Expanding / Megaphone formation
-         else if(isBearHigh && isBullLow)
-            newBias = BIAS_NEUTRAL; // Symmetrical triangle / Consolidation
-         else if(isBullHigh)
-            newBias = BIAS_BULLISH;
-         else if(isBearLow)
-            newBias = BIAS_BEARISH;
-         else
-            newBias = BIAS_NEUTRAL;
-      }
+      ENUM_TREND_BIAS newBias = chronBias;
 
       // Detect Structural Shift / CHoCH Reversal Events (supports direct and two-step regime flips)
       CSwingPoint* latestConfirmed = marketData.GetLatestSwing();

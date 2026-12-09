@@ -4,6 +4,10 @@
 InpMacroTimeframe=16408
 InpSetupTimeframe=16388
 InpTriggerTimeframe=0
+InpTriggerSwingLeft=5
+InpTriggerSwingRight=5
+InpTriggerMinSwingBars=8
+InpPersistBiasOnRange=false
 InpRequireHTFPOI=true
 InpRequireSetupHarmony=true
 InpRequireFVGMitigation=true

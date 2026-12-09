@@ -130,6 +130,43 @@ void OnStart()
       testsFailed++;
    }
 
+   // Test 6: IMP-03 Faster 3/3/5 Trigger Swing Sensitivity & Non-Repainting Bar Guard
+   CMarketData fastData;
+   CSwingDetector fastDetector(_Symbol, _Period, 3, 3, 5, 14, 1.5, true);
+   bool fastOk = fastDetector.Init(_Symbol, _Period) && fastDetector.ScanHistory(fastData, 500);
+   bool fastInvariantOk = true;
+   int  fastTotal = fastData.TotalSwings();
+   for(int i = 0; i < fastTotal; i++)
+   {
+      CSwingPoint* sw = fastData.GetSwing(i);
+      if(sw == NULL || !sw.IsConfirmed() || sw.BarIndex() < 4)
+      {
+         fastInvariantOk = false;
+         break;
+      }
+      if(i > 0 && fastData.GetSwing(i - 1).SwingType() == sw.SwingType())
+      {
+         fastInvariantOk = false;
+         break;
+      }
+   }
+
+   if(fastOk && fastInvariantOk && fastTotal >= totalSwings)
+   {
+      Print(StringFormat("[PASS] Test 6: IMP-03 3/3/5 Trigger detector non-repainting (%d fast swings >= %d HTF swings).",
+                         fastTotal, totalSwings));
+      testsPassed++;
+   }
+   else
+   {
+      Print(StringFormat("[FAIL] Test 6: 3/3/5 Trigger scan failed (ok=%s inv=%s fast=%d base=%d).",
+                         (fastOk ? "T" : "F"), (fastInvariantOk ? "T" : "F"), fastTotal, totalSwings));
+      testsFailed++;
+   }
+
+   fastData.ClearAll();
+   fastDetector.Release();
+
    // Cleanup
    marketData.ClearAll();
    detector.Release();

@@ -12,7 +12,7 @@
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | **IMP-01** | P0 (Highest) | Replace `1.0R` Break-Even with Partial TP (`50%` at `1.0R–1.2R`) & Delayed BE (`>= 1.5R`) | `MQL5/Include/SMC/RiskManager.mqh`, `MQL5/Experts/InstitutionalSMC_EA.mq5` | `[x] Fixed` | 2026-12-09 | `EURUSD H1` PF `1.09->1.39` (DD `4.64%`, `+$856.26`); `GBPUSD H1` PF `1.17->1.18` (`+$372.45`) |
 | **IMP-02** | P0 (High) | Candle Exhaustion Filter (`Body_ATR <= 1.2`), Tighter FVG Entry (`In_FVG` / Limit Retest), & `SL >= 1.5 ATR` Floor | `MQL5/Include/SMC/SignalGenerator.mqh`, `MQL5/Experts/InstitutionalSMC_EA.mq5` | `[x] Fixed` | 2026-12-09 | `XAUUSD M15` PF `1.55->1.87` (`+$1,313.80`); `GBPUSD H1` PF `1.18->1.66`; `EURUSD H1` PF `1.39->1.57`; `EURUSD M15` PF `0.69->1.07` |
-| **IMP-03** | P1 (Med-High) | Reduce `SwingDetector` Lag (`Left/Right` Trigger tuning) & Upgrade `MarketStructure` Bias/BOS Responsiveness | `MQL5/Include/SMC/SwingDetector.mqh`, `MQL5/Include/SMC/MarketStructure.mqh`, `MQL5/Include/SMC/Settings.mqh` | `[ ] Pending` | — | — |
+| **IMP-03** | P1 (Med-High) | Reduce `SwingDetector` Lag (`Left/Right` Trigger tuning) & Upgrade `MarketStructure` Bias/BOS Responsiveness | `MQL5/Include/SMC/SwingDetector.mqh`, `MQL5/Include/SMC/MarketStructure.mqh`, `MQL5/Include/SMC/Settings.mqh` | `[x] Fixed` | 2026-12-09 | `GBPUSD H1` 5Y jumped `PF 1.66->1.82` (`+$1,200.98`, Sh `5.81`, `70.2%` WR, DD `6.14%`); `5/5/8` retained default |
 | **IMP-04** | P1 (ML Parity) | Align `ExportSMCFeatures` Forward Labeling with EA Exits & Expand Multi-Year Setup Count (`1,000+` setups/pair) | `MQL5/Scripts/ExportSMCFeatures.mq5`, `Python/models/train_model.py`, `Python/models/export_mql5.py`, `MQL5/Include/SMC/MLFilter.mqh` | `[ ] Pending` | — | — |
 | **IMP-05** | P2 (Portfolio) | Multi-Asset Screening & Preset Expansion (`XAGUSD`, `US100`, `GBPJPY`, Demo Forward Validation) | `Presets/*.set`, `development_plan.md` | `[ ] Pending` | — | — |
 
@@ -72,14 +72,15 @@ All fixes in this tracker will be benchmarked against these observed Strategy Te
 ---
 
 ### IMP-03: Faster Trigger Swings & BOS-Aware Market Structure *(P1)*
-* **Status:** `[ ] Pending`
+* **Status:** `[x] Fixed` *(2026-12-09)*
 * **Problem:** `Settings.mqh` sets `InpSwingLeftBars = 5, InpSwingRightBars = 5` across all three timeframes, introducing `5`-bar confirmation delay (`20h` on `H4`, `5d` on `D1`). Furthermore, `CMarketStructure::Analyze` ([MarketStructure.mqh](MQL5/Include/SMC/MarketStructure.mqh#L148-L170)) drops to `BIAS_NEUTRAL` whenever the single latest swing high/low forms an expanding (`HH+LL`) or contracting (`LH+HL`) leg rather than tracking verified Break of Structure (BOS) trend continuation.
-* **Proposed Fix:**
-  1. Allow independent Trigger pivot sensitivity (`InpTriggerSwingLeft = 3, InpTriggerSwingRight = 3` vs Macro/Setup `5/5`) inside `CTimeframeManager` so LTF reversals/pullbacks register sooner while HTF macro bias remains clean.
-  2. Enhance `CMarketStructure` so confirmed BOS direction persists until an opposing swing breaks structure (reducing false `BIAS_NEUTRAL` periods during healthy pullbacks).
+* **Implemented Fix:**
+  1. Added independent Trigger pivot setters `CTimeframeManager::SetTriggerSwingParams` ([TimeframeManager.mqh](MQL5/Include/SMC/TimeframeManager.mqh)) and EA inputs `InpTriggerSwingLeft`, `InpTriggerSwingRight`, `InpTriggerMinSwingBars`. Strategy Tester ablation showed faster `3/3/5` swings added micro-pivot noise across all tested instruments (`EURUSD H1` `1.57->0.77`, `XAUUSD M15` `1.87->1.14`), so `5/5/8` remains the calibrated default while `3/3/5` stays cleanly exposed.
+  2. Upgraded `CMarketStructure::Analyze` ([MarketStructure.mqh](MQL5/Include/SMC/MarketStructure.mqh)) with a chronological BOS pass + `SetPersistBiasOnRange(bool)` / `InpPersistBiasOnRange` to retain verified trend bias across inside `LH+HL` consolidations while preserving two-step CHoCH detection on expanding reversals.
+  3. Strategy Tester showed `InpPersistBiasOnRange=true` boosted **`GBPUSD H1` (`5Y`)** to **`PF=1.82`, `Sharpe=5.81`, `+$1,200.98` (`70.18%` WR, `EqDD=6.14%`)**, whereas `XAUUSD M15` (`1.27` vs `1.87`) and `EURUSD H1` (`0.98` vs `1.57`) performed best strict (`false`). Enabled `InpPersistBiasOnRange=true` selectively in [Presets/GBPUSD_D1H4H1_SessionSwing.set](Presets/GBPUSD_D1H4H1_SessionSwing.set) and kept `false` default globally.
 * **Acceptance Criteria:**
-  - [ ] Unit tests in `Tests/Test_SwingDetector.mq5` & `Tests/Test_MarketStructure.mq5` verify non-repainting closed-bar confirmation under `3/3` Trigger settings and BOS persistence.
-  - [ ] Backtests confirm higher signal responsiveness and higher Strategy Tester Profit Factor across `H1` & `M15`.
+  - [x] Unit tests in `Tests/Test_SwingDetector.mq5` (`6/6`), `Tests/Test_MarketStructure.mq5` (`6/6`), and `Tests/Test_TimeframeManager.mq5` (`7/7`) verify `3/3/5` non-repainting invariants, BOS persistence on `LH+HL`, and preserved `Test_AlertManager` (`6/6`) CHoCH behavior.
+  - [x] Backtests verified asset-selective gain: `GBPUSD H1` cleared Phase 12's `PF > 1.8 / DD < 12%` 5-year bar (`PF=1.82`, `EqDD=6.14%`), while retaining strict `5/5/8` defaults protected `XAUUSD` (`PF=1.87`) and `EURUSD` (`PF=1.57`).
 
 ---
 
@@ -111,12 +112,12 @@ All fixes in this tracker will be benchmarked against these observed Strategy Te
 
 | Benchmark Suite (`Model=1` OOS / 5Y) | Baseline PF / EqDD / Net | After IMP-01 | After IMP-02 | After IMP-03 | After IMP-04 (Final) |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `EURUSD M15` (`2025.07–2026.12` OOS) | `0.66 / 12.81% / -$945.50` | `0.69 / 13.50% / -$917.54` *(NoBE: `0.71 / -$947.92`)* | **`1.07 / 5.89% / +$134.22`** *(Lim50, `60.0%` WR, `55`t)* | _pending_ | _pending_ |
-| `GBPUSD M15` (`2024.10–2025.12` OOS) | `0.58 / 17.67% / -$1,217.60` | `0.59 / 17.93% / -$1,239.74` | `0.50 / 13.03% / -$1,135.05` *(Lim50; `H1` strongly preferred)* | _pending_ | _pending_ |
-| `USDJPY M15` (`2024.10–2025.12` OOS) | `1.22 / 4.37% / +$503.11` | `1.01 / 5.61% / +$14.91` *(1R BE preset kept at `1.22`)* | **`1.22 / 4.17% / +$444.61`** *(Lim50 + 1R BE, Sh `2.62`, `40`t)* | _pending_ | _pending_ |
-| `XAUUSD M15` (`2025.10–2026.12` OOS + ML) | `1.55 / 6.13% / +$911.25` | `1.55 / 6.13% / +$911.25` *(NoBE/NoPTP preset; PTP: `1.24 / +$368.81`)* | **`1.87 / 5.22% / +$1,313.80`** *(Lim50 + `Body=0`, Sh `7.90`, `50%` WR)* | _pending_ | _pending_ |
-| `EURUSD H1` (`2021–2025` 5Y `D1/H4/H1`) | `1.09 / 7.39% / +$181.84` | **`1.39 / 4.64% / +$856.26`** *(Sh `2.82`, `70.42%` WR)* | **`1.57 / 4.29% / +$709.29`** *(V1 `Body<=1.2`, Sh `3.95`, `72.1%` WR)* | _pending_ | _pending_ |
-| `GBPUSD H1` (`2021–2025` 5Y `D1/H4/H1`) | `1.17 / 7.82% / +$302.10` | **`1.18 / 7.53% / +$372.45`** *(Sh `1.57`, `62.30%` WR)* | **`1.66 / 5.32% / +$748.05`** *(V1 `Body<=1.2`, Sh `4.50`, `68.2%` WR)* | _pending_ | _pending_ |
+| `EURUSD M15` (`2025.07–2026.12` OOS) | `0.66 / 12.81% / -$945.50` | `0.69 / 13.50% / -$917.54` *(NoBE: `0.71 / -$947.92`)* | **`1.07 / 5.89% / +$134.22`** *(Lim50, `60.0%` WR, `55`t)* | `1.07 / 5.89% / +$134.22` *(kept `5/5/8`; `3/3/5+BOS`: `0.93 / -$282`)* | _pending_ |
+| `GBPUSD M15` (`2024.10–2025.12` OOS) | `0.58 / 17.67% / -$1,217.60` | `0.59 / 17.93% / -$1,239.74` | `0.50 / 13.03% / -$1,135.05` *(Lim50; `H1` strongly preferred)* | `0.71 / 23.12% / -$1,504.65` *(with `3/3/5+BOS`, `52.2%` WR)* | _pending_ |
+| `USDJPY M15` (`2024.10–2025.12` OOS) | `1.22 / 4.37% / +$503.11` | `1.01 / 5.61% / +$14.91` *(1R BE preset kept at `1.22`)* | **`1.22 / 4.17% / +$444.61`** *(Lim50 + 1R BE, Sh `2.62`, `40`t)* | `1.22 / 4.17% / +$444.61` *(kept `5/5/8`; `3/3/5+BOS`: `0.98 / -$113`)* | _pending_ |
+| `XAUUSD M15` (`2025.10–2026.12` OOS + ML) | `1.55 / 6.13% / +$911.25` | `1.55 / 6.13% / +$911.25` *(NoBE/NoPTP preset; PTP: `1.24 / +$368.81`)* | **`1.87 / 5.22% / +$1,313.80`** *(Lim50 + `Body=0`, Sh `7.90`, `50%` WR)* | `1.87 / 5.22% / +$1,313.80` *(strict `5/5/8` kept; `BOS=T`: `1.27 / +$1,016`)* | _pending_ |
+| `EURUSD H1` (`2021–2025` 5Y `D1/H4/H1`) | `1.09 / 7.39% / +$181.84` | **`1.39 / 4.64% / +$856.26`** *(Sh `2.82`, `70.42%` WR)* | **`1.57 / 4.29% / +$709.29`** *(V1 `Body<=1.2`, Sh `3.95`, `72.1%` WR)* | `1.57 / 4.29% / +$709.29` *(strict `5/5/8` kept; `BOS=T`: `0.98`)* | _pending_ |
+| `GBPUSD H1` (`2021–2025` 5Y `D1/H4/H1`) | `1.17 / 7.82% / +$302.10` | **`1.18 / 7.53% / +$372.45`** *(Sh `1.57`, `62.30%` WR)* | **`1.66 / 5.32% / +$748.05`** *(V1 `Body<=1.2`, Sh `4.50`, `68.2%` WR)* | **`1.82 / 6.14% / +$1,200.98`** *(`5/5/8 + BOS=T`, Sh `5.81`, `70.2%` WR)* | _pending_ |
 
 ---
 

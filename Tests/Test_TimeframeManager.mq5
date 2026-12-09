@@ -132,6 +132,22 @@ void OnStart()
    Print("[PASS] Test 6: MTF HTF tap, readiness & sweep query APIs executed cleanly.");
    testsPassed++;
 
+   // Test 7: IMP-03 Independent Trigger Swing Tuning & BOS Persistence Wiring
+   mtfManager.SetTriggerSwingParams(3, 3, 5);
+   mtfManager.SetStructurePersistence(true);
+   bool resyncOk = mtfManager.SyncAllTiers(250, true);
+   if(resyncOk && mtfManager.GetTriggerData() != NULL && mtfManager.GetTriggerData().TotalSwings() >= 2)
+   {
+      Print(StringFormat("[PASS] Test 7: IMP-03 MTF trigger tuning (3/3/5) & persistence verified (TriggerSwings=%d).",
+                         mtfManager.GetTriggerData().TotalSwings()));
+      testsPassed++;
+   }
+   else
+   {
+      Print("[FAIL] Test 7: IMP-03 MTF trigger tuning resync failed.");
+      testsFailed++;
+   }
+
    Print("==================================================");
    Print(StringFormat("[PHASE 8 TEST RESULT] Total Passed: %d | Failed: %d", testsPassed, testsFailed));
    Print("==================================================");
