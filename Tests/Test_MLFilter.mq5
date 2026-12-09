@@ -49,11 +49,11 @@ void OnStart()
    double tOver = filter.GetEffectiveThreshold("EURUSD");
    filter.SetThresholdOverride(0.0);
 
-   if(nEur == "EURUSD:xgboost"  && MathAbs(tEur - 0.3000) < 1e-6 &&
-      nGbp == "GBPUSD:lightgbm" && MathAbs(tGbp - 0.4500) < 1e-6 &&
-      nJpy == "USDJPY:lightgbm" && MathAbs(tJpy - 0.3200) < 1e-6 &&
-      nXau == "XAUUSD:lightgbm" && MathAbs(tXau - 0.3500) < 1e-6 &&
-      nDef == "DEFAULT:xgboost" && MathAbs(tDef - 0.3900) < 1e-6 &&
+   if(nEur == "EURUSD:lightgbm" && MathAbs(tEur - 0.3500) < 1e-6 &&
+      nGbp == "GBPUSD:xgboost"  && MathAbs(tGbp - 0.3300) < 1e-6 &&
+      nJpy == "USDJPY:xgboost"  && MathAbs(tJpy - 0.3000) < 1e-6 &&
+      nXau == "XAUUSD:xgboost"  && MathAbs(tXau - 0.4200) < 1e-6 &&
+      nDef == "DEFAULT:xgboost" && MathAbs(tDef - 0.3700) < 1e-6 &&
       MathAbs(tOver - 0.6200) < 1e-6)
    {
       Print("[PASS] Test 1: Symbol model dispatch and threshold overrides validated.");
@@ -66,44 +66,44 @@ void OnStart()
       testsFailed++;
    }
 
-   // Test 2: Exact Python <-> MQL5 Parity (EURUSD XGBoost float32 split check)
+   // Test 2: Exact Python <-> MQL5 Parity (EURUSD LightGBM double split check)
    double eurFeat[IMSF_ML_FEATURE_COUNT] = {
       1.3283, -1.0, -1.0, 52.0, 0.0, 0.0, 0.9431, 0.3719, 0.2857, 0.0476,
       2.0, -1.0, 1.0, 100.0, 2.0, 2.0721, 0.0, 0.0, 21.0,
       0.5526315789474828, 0.04761904761934972
    };
    double pEurMql = filter.PredictFromFeatures("EURUSD", eurFeat);
-   double pEurPy  = 0.1840775162;
+   double pEurPy  = 0.4545356925;
    if(MathAbs(pEurMql - pEurPy) < 1e-5)
    {
-      Print(StringFormat("[PASS] Test 2: EURUSD XGBoost MQL5=%.8f matches Python=%.8f (diff=%.2e).",
+      Print(StringFormat("[PASS] Test 2: EURUSD LightGBM MQL5=%.8f matches Python=%.8f (diff=%.2e).",
                          pEurMql, pEurPy, MathAbs(pEurMql - pEurPy)));
       testsPassed++;
    }
    else
    {
-      Print(StringFormat("[FAIL] Test 2: EURUSD XGBoost parity mismatch MQL5=%.8f vs Python=%.8f.",
+      Print(StringFormat("[FAIL] Test 2: EURUSD LightGBM parity mismatch MQL5=%.8f vs Python=%.8f.",
                          pEurMql, pEurPy));
       testsFailed++;
    }
 
-   // Test 3: Exact Python <-> MQL5 Parity (GBPUSD LightGBM double split check)
+   // Test 3: Exact Python <-> MQL5 Parity (GBPUSD XGBoost float32 split check)
    double gbpFeat[IMSF_ML_FEATURE_COUNT] = {
       1.039, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0742, 1.1799, 0.0526, 0.0658,
       1.0, 1.0, 1.0, 100.0, 2.01, 2.0428, 1.0, 0.0, 8.0,
       1.3333333333334982, 0.9473684210525855
    };
    double pGbpMql = filter.PredictFromFeatures("GBPUSD", gbpFeat);
-   double pGbpPy  = 0.2144287689;
+   double pGbpPy  = 0.2800701261;
    if(MathAbs(pGbpMql - pGbpPy) < 1e-5)
    {
-      Print(StringFormat("[PASS] Test 3: GBPUSD LightGBM MQL5=%.8f matches Python=%.8f (diff=%.2e).",
+      Print(StringFormat("[PASS] Test 3: GBPUSD XGBoost MQL5=%.8f matches Python=%.8f (diff=%.2e).",
                          pGbpMql, pGbpPy, MathAbs(pGbpMql - pGbpPy)));
       testsPassed++;
    }
    else
    {
-      Print(StringFormat("[FAIL] Test 3: GBPUSD LightGBM parity mismatch MQL5=%.8f vs Python=%.8f.",
+      Print(StringFormat("[FAIL] Test 3: GBPUSD XGBoost parity mismatch MQL5=%.8f vs Python=%.8f.",
                          pGbpMql, pGbpPy));
       testsFailed++;
    }

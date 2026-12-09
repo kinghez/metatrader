@@ -1,5 +1,6 @@
-; InstitutionalSMC_EA Preset: XAUUSD M15 (Gold Intraday + Native LightGBM + FVG/OB Limit Retest)
-; Verified strictly OOS (2025.10.01-2026.12.04, Model=1): PF 1.87, Sharpe 7.90, EqDD 5.22%, +$1,313.80 (30 trades, 50.00% WR)
+; InstitutionalSMC_EA Preset: XAUUSD M15 (Gold Intraday + Retrained XGBoost Exit-Parity ML + FVG/OB Limit Retest)
+; Verified strictly OOS (2025.10.01-2026.12.04, Model=1): PF 2.60, Sharpe 6.52, EqDD 3.46%, +$1,219.32 (18 trades, 55.56% WR)
+; Verified strictly 30-Month OOS (2024.06.01-2026.12.04, Model=1): PF 1.71, Sharpe 6.78, EqDD 7.66%, +$1,550.98 (40 trades, 45.00% WR)
 ; Attach InstitutionalSMC_EA to XAUUSD M15 chart.
 InpMacroTimeframe=16388
 InpSetupTimeframe=16385

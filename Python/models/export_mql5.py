@@ -545,6 +545,7 @@ def build_and_export_from_data(
     data_dir: Path,
     output_mqh: Path,
     train_ratio: float = 0.70,
+    file_prefix: str = "auto",
 ) -> Dict[str, Any]:
     """Train per-symbol + combined M15 filters on chronological training splits and export MQL5."""
     symbols = ["EURUSD", "GBPUSD", "USDJPY", "XAUUSD"]
@@ -552,8 +553,23 @@ def build_and_export_from_data(
     parity_report: Dict[str, Any] = {}
     combined_dfs: List[pd.DataFrame] = []
 
+    parity_prefixes = {
+        "XAUUSD": ("smc_v3_xaulim", "smc_v3", "smc_v2"),
+        "EURUSD": ("smc_v3_fxptp", "smc_v3", "smc_v2"),
+        "GBPUSD": ("smc_v3_fxptp", "smc_v3", "smc_v2"),
+        "USDJPY": ("smc_v3_fxptp", "smc_v3", "smc_v2"),
+    }
+
     for sym in symbols:
-        csv_path = data_dir / f"smc_v2_{sym}_M15.csv"
+        if file_prefix == "auto":
+            csv_path = data_dir / f"smc_v2_{sym}_M15.csv"
+            for pref in parity_prefixes.get(sym, ("smc_v3", "smc_v2")):
+                cand = data_dir / f"{pref}_{sym}_M15.csv"
+                if cand.exists():
+                    csv_path = cand
+                    break
+        else:
+            csv_path = data_dir / f"{file_prefix}_{sym}_M15.csv"
         if not csv_path.exists():
             continue
         df = pd.read_csv(csv_path)
@@ -613,6 +629,7 @@ def main() -> None:
     parser.add_argument("--joblib", type=Path, default=None, help="Single .joblib artifact to export.")
     parser.add_argument("--data-dir", type=Path, default=Path("Python/data"), help="Directory containing smc_v2_*_M15.csv.")
     parser.add_argument("--output", type=Path, default=Path("MQL5/Include/SMC/MLFilter.mqh"), help="Target MQL5 header.")
+    parser.add_argument("--prefix", type=str, default="auto", help="Dataset prefix ('auto', 'smc_v3', or 'smc_v2').")
     parser.add_argument("--train-ratio", type=float, default=0.70, help="Chronological training fraction.")
     args = parser.parse_args()
 
@@ -622,7 +639,9 @@ def main() -> None:
         print(f"Exported single model from {args.joblib} -> {args.output}")
         return
 
-    report = build_and_export_from_data(args.data_dir, args.output, train_ratio=args.train_ratio)
+    report = build_and_export_from_data(
+        args.data_dir, args.output, train_ratio=args.train_ratio, file_prefix=args.prefix
+    )
     print(json.dumps(report, indent=2))
 
 

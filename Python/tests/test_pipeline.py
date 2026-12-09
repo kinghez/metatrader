@@ -173,3 +173,38 @@ def test_presets_match_ea_inputs() -> None:
             key, val = line.split("=", 1)
             assert key.strip() in declared, f"Unknown EA input '{key}' in {pfile.name}"
             assert val.strip() != "", f"Empty value for '{key}' in {pfile.name}"
+
+
+def test_realized_r_backtest_and_parity_cohort_priority(tmp_path):
+    """Verify Realized_R accounting and parity cohort precedence in MQL5 exporter."""
+    import numpy as np
+
+    from Python.backtest.vector_backtester import BacktestConfig, run_vector_backtest
+    from Python.models.export_mql5 import build_and_export_from_data
+    from Python.smc_schema import generate_synthetic_smc_dataset
+
+    df = generate_synthetic_smc_dataset(n_bars=3000, seed=11)
+    rr_map = {1: 1.55, 0: -1.0}
+    df["Realized_R"] = df["Target_Win_2R"].map(rr_map).astype(float)
+    df.loc[df.index[:5], "Realized_R"] = 0.55
+
+    cfg = BacktestConfig()
+    valid = df[df["Setup_Direction"] != 0].reset_index(drop=True)
+    res = run_vector_backtest(valid, np.ones(len(valid), dtype=bool), cfg)
+    expected_exp = float((valid["Realized_R"] - cfg.cost_r).mean())
+    assert res.expectancy_r == round(expected_exp, 4)
+    assert res.wins == int((valid["Realized_R"] - cfg.cost_r > 0.0).sum())
+
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    xau_v2 = generate_synthetic_smc_dataset(n_bars=2500, seed=1)
+    xau_xaulim = generate_synthetic_smc_dataset(n_bars=3500, seed=2)
+    xau_xaulim["Realized_R"] = np.where(xau_xaulim["Target_Win_2R"] == 1, 2.0, -1.0)
+    xau_v2.to_csv(data_dir / "smc_v2_XAUUSD_M15.csv", index=False)
+    xau_xaulim.to_csv(data_dir / "smc_v3_xaulim_XAUUSD_M15.csv", index=False)
+
+    out_mqh = tmp_path / "MLFilter.mqh"
+    rep = build_and_export_from_data(data_dir, out_mqh, train_ratio=0.70, file_prefix="auto")
+    assert "XAUUSD" in rep
+    assert rep["XAUUSD"]["max_tree_parity_diff"] < 1e-4
+    assert out_mqh.exists()

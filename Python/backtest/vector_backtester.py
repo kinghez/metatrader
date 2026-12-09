@@ -124,19 +124,23 @@ def run_vector_backtest(
             session_breakdown={},
         )
 
-    if "Risk_Reward" in df.columns:
-        rr_series = np.maximum(
-            cfg.reward_ratio,
-            pd.to_numeric(df["Risk_Reward"], errors="coerce").fillna(cfg.reward_ratio).to_numpy(dtype=float)[mask],
-        )
+    if "Realized_R" in df.columns:
+        r_raw = pd.to_numeric(df["Realized_R"], errors="coerce").fillna(0.0).to_numpy(dtype=float)[mask]
+        r_returns = r_raw - cfg.cost_r
     else:
-        rr_series = np.full(total_trades, cfg.reward_ratio, dtype=float)
+        if "Risk_Reward" in df.columns:
+            rr_series = np.maximum(
+                cfg.reward_ratio,
+                pd.to_numeric(df["Risk_Reward"], errors="coerce").fillna(cfg.reward_ratio).to_numpy(dtype=float)[mask],
+            )
+        else:
+            rr_series = np.full(total_trades, cfg.reward_ratio, dtype=float)
 
-    r_returns = np.where(
-        selected_outcomes == 1,
-        rr_series - cfg.cost_r,
-        -(1.0 + cfg.cost_r),
-    )
+        r_returns = np.where(
+            selected_outcomes == 1,
+            rr_series - cfg.cost_r,
+            -(1.0 + cfg.cost_r),
+        )
 
     equity = cfg.initial_balance
     peak_equity = equity
@@ -161,7 +165,7 @@ def run_vector_backtest(
         if dd_pct > max_dd_pct:
             max_dd_pct = dd_pct
 
-    wins = int(np.sum(selected_outcomes == 1))
+    wins = int(np.sum(r_returns > 0.0)) if "Realized_R" in df.columns else int(np.sum(selected_outcomes == 1))
     losses = total_trades - wins
     win_rate = wins / total_trades
     profit_factor = (

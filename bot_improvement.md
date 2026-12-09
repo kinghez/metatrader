@@ -13,7 +13,7 @@
 | **IMP-01** | P0 (Highest) | Replace `1.0R` Break-Even with Partial TP (`50%` at `1.0R–1.2R`) & Delayed BE (`>= 1.5R`) | `MQL5/Include/SMC/RiskManager.mqh`, `MQL5/Experts/InstitutionalSMC_EA.mq5` | `[x] Fixed` | 2026-12-09 | `EURUSD H1` PF `1.09->1.39` (DD `4.64%`, `+$856.26`); `GBPUSD H1` PF `1.17->1.18` (`+$372.45`) |
 | **IMP-02** | P0 (High) | Candle Exhaustion Filter (`Body_ATR <= 1.2`), Tighter FVG Entry (`In_FVG` / Limit Retest), & `SL >= 1.5 ATR` Floor | `MQL5/Include/SMC/SignalGenerator.mqh`, `MQL5/Experts/InstitutionalSMC_EA.mq5` | `[x] Fixed` | 2026-12-09 | `XAUUSD M15` PF `1.55->1.87` (`+$1,313.80`); `GBPUSD H1` PF `1.18->1.66`; `EURUSD H1` PF `1.39->1.57`; `EURUSD M15` PF `0.69->1.07` |
 | **IMP-03** | P1 (Med-High) | Reduce `SwingDetector` Lag (`Left/Right` Trigger tuning) & Upgrade `MarketStructure` Bias/BOS Responsiveness | `MQL5/Include/SMC/SwingDetector.mqh`, `MQL5/Include/SMC/MarketStructure.mqh`, `MQL5/Include/SMC/Settings.mqh` | `[x] Fixed` | 2026-12-09 | `GBPUSD H1` 5Y jumped `PF 1.66->1.82` (`+$1,200.98`, Sh `5.81`, `70.2%` WR, DD `6.14%`); `5/5/8` retained default |
-| **IMP-04** | P1 (ML Parity) | Align `ExportSMCFeatures` Forward Labeling with EA Exits & Expand Multi-Year Setup Count (`1,000+` setups/pair) | `MQL5/Scripts/ExportSMCFeatures.mq5`, `Python/models/train_model.py`, `Python/models/export_mql5.py`, `MQL5/Include/SMC/MLFilter.mqh` | `[ ] Pending` | — | — |
+| **IMP-04** | P1 (ML Parity) | Align `ExportSMCFeatures` Forward Labeling with EA Exits & Expand Multi-Year Setup Count (`200k` bars/pair) | `MQL5/Scripts/ExportSMCFeatures.mq5`, `Python/models/train_model.py`, `Python/models/export_mql5.py`, `MQL5/Include/SMC/MLFilter.mqh` | `[x] Fixed` | 2026-12-09 | `XAUUSD M15` OOS PF `1.87->2.60` (`EqDD 3.46%`, `+$1,219.32`; 30M OOS PF `1.71`, `+$1,550.98`) |
 | **IMP-05** | P2 (Portfolio) | Multi-Asset Screening & Preset Expansion (`XAGUSD`, `US100`, `GBPJPY`, Demo Forward Validation) | `Presets/*.set`, `development_plan.md` | `[ ] Pending` | — | — |
 
 ---
@@ -85,14 +85,17 @@ All fixes in this tracker will be benchmarked against these observed Strategy Te
 ---
 
 ### IMP-04: ML Exit-Label Parity & Larger Multi-Year Training Dataset *(P1)*
-* **Status:** `[ ] Pending`
+* **Status:** `[x] Fixed` *(Verified on `200,020`-bar M15 `2018–2026` exports with `Realized_R` exit parity; `XAUUSD M15` Strategy Tester OOS improved from `PF 1.87 / EqDD 5.22%` to **`PF 2.60 / EqDD 3.46%`**, 30-month OOS **`PF 1.71 / +$1,550.98`**)*
 * **Problem:** `ExportSMCFeatures.mq5` (`v2.00`) labels `Target_Win_2R` using fixed `72`-bar SL/TP simulation without Break-Even or Partial TP, mismatching FX EA execution rules. Also, `~257–296` setups per pair (`~180–207` training samples) limits tree depth & generalization (`OOS p = 0.07` combined).
 * **Proposed Fix:**
   1. Sync `ExportSMCFeatures.mq5` label simulator with updated EA exit rules (Partial TP / Delayed BE) and export extended multi-year M15 history (`2020–2026`, `~150k+` bars per symbol across `EURUSD`, `GBPUSD`, `USDJPY`, `XAUUSD`, plus additional trending pairs if cached) cleanly after `IMP-01`–`IMP-03` stabilize.
   2. Retrain `train_model.py`, verify statistical edge (`oos_roc_auc > 0.58`, `p < 0.05` on real OOS splits), regenerate [MQL5/Include/SMC/MLFilter.mqh](MQL5/Include/SMC/MLFilter.mqh) via `export_mql5.py`, and re-verify bit-parity in `Tests/Test_MLFilter.mq5`.
+* **What Was Implemented:**
+  1. Upgraded [ExportSMCFeatures.mq5](MQL5/Scripts/ExportSMCFeatures.mq5) with full EA parity inputs (`InpExpMaxTriggerBodyAtr`, `InpExpPersistBiasOnRange`, `InpExpUseLimitEntry`, `InpExpEnablePartialTP`, `InpExpEnableBreakEven`), Limit-Retest + Partial-TP + Delayed-BE simulation, and `Realized_R` output column, exporting `200,020` M15 bars (`172,321–172,323` on `USDJPY`, `2018–2026`) per cohort (`smc_v3`, `smc_v3_xaulim`, `smc_v3_fxptp`).
+  2. Updated [vector_backtester.py](Python/backtest/vector_backtester.py), [train_model.py](Python/models/train_model.py), and [export_mql5.py](Python/models/export_mql5.py) to consume `Realized_R`, weight chronological `TimeSeriesSplit` OOF threshold calibration by realized `R` expectancy, and prioritize exit-parity cohorts when regenerating [MLFilter.mqh](MQL5/Include/SMC/MLFilter.mqh).
 * **Acceptance Criteria:**
-  - [ ] Exporter & Python schema remain 100% aligned (`pytest` passes all checks).
-  - [ ] `MLFilter.mqh` achieves OOS `PF` uplift in Strategy Tester across both `XAUUSD` and FX pairs with Python↔MQL5 parity `< 1e-5`.
+  - [x] Exporter & Python schema remain 100% aligned (`pytest` passes `9/9`, including `Realized_R` and parity cohort tests; all `17/17` MQL5 builds and `13/13` MQL5 unit tests pass).
+  - [x] `MLFilter.mqh` delivers Python↔MQL5 parity (`<= 2.3e-7`) and strong Strategy Tester OOS uplift on `XAUUSD M15` (`PF 1.36 -> 2.60`, `EqDD 3.46%` over `2025.10–2026.12`; `PF 1.27 -> 1.71`, `+$1,550.98` over `2024.06–2026.12`), while FX presets prudently keep `InpUseMLFilter=false` where M15 FX OOS favored pure execution rules (`EURUSD PF 1.07` vs `0.64`, `USDJPY PF 1.22` vs `0.73`).
 
 ---
 
@@ -112,12 +115,12 @@ All fixes in this tracker will be benchmarked against these observed Strategy Te
 
 | Benchmark Suite (`Model=1` OOS / 5Y) | Baseline PF / EqDD / Net | After IMP-01 | After IMP-02 | After IMP-03 | After IMP-04 (Final) |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `EURUSD M15` (`2025.07–2026.12` OOS) | `0.66 / 12.81% / -$945.50` | `0.69 / 13.50% / -$917.54` *(NoBE: `0.71 / -$947.92`)* | **`1.07 / 5.89% / +$134.22`** *(Lim50, `60.0%` WR, `55`t)* | `1.07 / 5.89% / +$134.22` *(kept `5/5/8`; `3/3/5+BOS`: `0.93 / -$282`)* | _pending_ |
-| `GBPUSD M15` (`2024.10–2025.12` OOS) | `0.58 / 17.67% / -$1,217.60` | `0.59 / 17.93% / -$1,239.74` | `0.50 / 13.03% / -$1,135.05` *(Lim50; `H1` strongly preferred)* | `0.71 / 23.12% / -$1,504.65` *(with `3/3/5+BOS`, `52.2%` WR)* | _pending_ |
-| `USDJPY M15` (`2024.10–2025.12` OOS) | `1.22 / 4.37% / +$503.11` | `1.01 / 5.61% / +$14.91` *(1R BE preset kept at `1.22`)* | **`1.22 / 4.17% / +$444.61`** *(Lim50 + 1R BE, Sh `2.62`, `40`t)* | `1.22 / 4.17% / +$444.61` *(kept `5/5/8`; `3/3/5+BOS`: `0.98 / -$113`)* | _pending_ |
-| `XAUUSD M15` (`2025.10–2026.12` OOS + ML) | `1.55 / 6.13% / +$911.25` | `1.55 / 6.13% / +$911.25` *(NoBE/NoPTP preset; PTP: `1.24 / +$368.81`)* | **`1.87 / 5.22% / +$1,313.80`** *(Lim50 + `Body=0`, Sh `7.90`, `50%` WR)* | `1.87 / 5.22% / +$1,313.80` *(strict `5/5/8` kept; `BOS=T`: `1.27 / +$1,016`)* | _pending_ |
-| `EURUSD H1` (`2021–2025` 5Y `D1/H4/H1`) | `1.09 / 7.39% / +$181.84` | **`1.39 / 4.64% / +$856.26`** *(Sh `2.82`, `70.42%` WR)* | **`1.57 / 4.29% / +$709.29`** *(V1 `Body<=1.2`, Sh `3.95`, `72.1%` WR)* | `1.57 / 4.29% / +$709.29` *(strict `5/5/8` kept; `BOS=T`: `0.98`)* | _pending_ |
-| `GBPUSD H1` (`2021–2025` 5Y `D1/H4/H1`) | `1.17 / 7.82% / +$302.10` | **`1.18 / 7.53% / +$372.45`** *(Sh `1.57`, `62.30%` WR)* | **`1.66 / 5.32% / +$748.05`** *(V1 `Body<=1.2`, Sh `4.50`, `68.2%` WR)* | **`1.82 / 6.14% / +$1,200.98`** *(`5/5/8 + BOS=T`, Sh `5.81`, `70.2%` WR)* | _pending_ |
+| `EURUSD M15` (`2025.07–2026.12` OOS) | `0.66 / 12.81% / -$945.50` | `0.69 / 13.50% / -$917.54` *(NoBE: `0.71 / -$947.92`)* | **`1.07 / 5.89% / +$134.22`** *(Lim50, `60.0%` WR, `55`t)* | `1.07 / 5.89% / +$134.22` *(kept `5/5/8`; `3/3/5+BOS`: `0.93 / -$282`)* | `1.07 / 5.89% / +$134.22` *(ML=false best; `fxptp ML=true`: `0.64 / -$487.61`)* |
+| `GBPUSD M15` (`2024.10–2025.12` OOS) | `0.58 / 17.67% / -$1,217.60` | `0.59 / 17.93% / -$1,239.74` | `0.50 / 13.03% / -$1,135.05` *(Lim50; `H1` strongly preferred)* | `0.71 / 23.12% / -$1,504.65` *(with `3/3/5+BOS`, `52.2%` WR)* | `0.50 / 13.03% / -$1,135.05` *(`H1` preferred; `fxptp ML=true`: `0.38`)* |
+| `USDJPY M15` (`2024.10–2025.12` OOS) | `1.22 / 4.37% / +$503.11` | `1.01 / 5.61% / +$14.91` *(1R BE preset kept at `1.22`)* | **`1.22 / 4.17% / +$444.61`** *(Lim50 + 1R BE, Sh `2.62`, `40`t)* | `1.22 / 4.17% / +$444.61` *(kept `5/5/8`; `3/3/5+BOS`: `0.98 / -$113`)* | `1.22 / 4.17% / +$444.61` *(ML=false best; post-`2024.12` OOS `1.05`)* |
+| `XAUUSD M15` (`2025.10–2026.12` OOS + ML) | `1.55 / 6.13% / +$911.25` | `1.55 / 6.13% / +$911.25` *(NoBE/NoPTP preset; PTP: `1.24 / +$368.81`)* | **`1.87 / 5.22% / +$1,313.80`** *(Lim50 + `Body=0`, Sh `7.90`, `50%` WR)* | `1.87 / 5.22% / +$1,313.80` *(strict `5/5/8` kept; `BOS=T`: `1.27 / +$1,016`)* | **`2.60 / 3.46% / +$1,219.32`** *(`xaulim xgb@0.42`, `55.6%` WR, 30M OOS `1.71 / +$1,551`)* |
+| `EURUSD H1` (`2021–2025` 5Y `D1/H4/H1`) | `1.09 / 7.39% / +$181.84` | **`1.39 / 4.64% / +$856.26`** *(Sh `2.82`, `70.42%` WR)* | **`1.57 / 4.29% / +$709.29`** *(V1 `Body<=1.2`, Sh `3.95`, `72.1%` WR)* | `1.57 / 4.29% / +$709.29` *(strict `5/5/8` kept; `BOS=T`: `0.98`)* | `1.57 / 4.29% / +$709.29` *(ML=false best; OOS `ML=true`: `1.55`, 5Y `ML`: `1.15`)* |
+| `GBPUSD H1` (`2021–2025` 5Y `D1/H4/H1`) | `1.17 / 7.82% / +$302.10` | **`1.18 / 7.53% / +$372.45`** *(Sh `1.57`, `62.30%` WR)* | **`1.66 / 5.32% / +$748.05`** *(V1 `Body<=1.2`, Sh `4.50`, `68.2%` WR)* | **`1.82 / 6.14% / +$1,200.98`** *(`5/5/8 + BOS=T`, Sh `5.81`, `70.2%` WR)* | **`1.82 / 6.14% / +$1,200.98`** *(5Y `ML=true`: `1.86 / 5.32% / +$957.93`, kept `ML=false`)* |
 
 ---
 

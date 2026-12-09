@@ -464,16 +464,16 @@ Assemble all engines into the flagship autonomous trading robot (`InstitutionalS
 Bridge MQL5 and Python to generate institutional datasets and train predictive machine learning models for trade filtering.
 
 #### Deliverables
-* `MQL5/Scripts/ExportSMCFeatures.mq5`: Exports timestamped bars along with structural features: *(Upgraded to `v2.00`: strictly causal bar-close HTF sync and direct `CSignalGenerator::EvaluateSetupFromData` parity with structural SL/TP labeling)*
+* `MQL5/Scripts/ExportSMCFeatures.mq5`: Exports timestamped bars along with structural features: *(Upgraded to `v3.00`: causal bar-close HTF sync, Limit-Retest / Partial-TP / Delayed-BE / Exhaustion-Guard / BOS-Persistence parity inputs, and continuous `Realized_R` trade labeling)*
   * `Distance_To_Nearest_OB_ATR`
   * `HTF_Bias` (-1, 0, 1)
   * `Active_Zone_Strength_Score`
   * `Is_Sweep_Forming` (0 or 1)
   * `Session_Phase` (Asian, London, NY)
-* Live MT5 Exports in `Python/data/`: `v2.0` `H1` (`4 x 30,020` rows = `120,080` rows / `295` setups) and `v2.0` `M15` (`4 x 99,549` rows = `398,196` rows / `1,131` setups across `EURUSD`, `GBPUSD`, `USDJPY`, `XAUUSD`).
-* `Python/backtest/`: Python backtesting and feature evaluation pipeline (`vector_backtester.py`, `smc_schema.py`). *(Updated with per-trade `Risk_Reward` payouts and causal single-row features; passing `pytest` 8/8 including preset schema validation)*
-* `Python/models/`: LightGBM / XGBoost classifier predicting trade setup win probabilities (`train_model.py`, `export_mql5.py`). *(Updated with chronological `TimeSeriesSplit` OOF threshold calibration, depth-3 regularization, and zero-dependency GBDT tree export to MQL5. Ablations confirmed canonical 21-feature M15 per-symbol sets outperform `H1` pooling `AUC=0.471`, `M15+H1` pooling `AUC=0.486`, `Has_HTF_POI==1`-only subsets, and multi-bar `ext27` feature expansion on FX.)*
-* `MQL5/Include/SMC/MLFilter.mqh`, `Tests/Test_MLFilter.mq5`, & `Tests/verify_all.ps1`: Native MQL5 GBDT evaluator (`CMLFilter`) routing `EURUSD`, `GBPUSD`, `USDJPY`, `XAUUSD`, and `DEFAULT` with calibrated thresholds (`0.30–0.45`), Python↔MQL5 parity (`diff <= 5.85e-8` XGBoost, `<= 5.91e-12` LightGBM), and unified automated compiler/test runner covering all 17 MQL5 build targets, all 13 `Test_*.mq5` scripts, and `pytest`.
+* Live MT5 Exports in `Python/data/`: `v2.0` `H1` (`4 x 30,020` rows = `120,080` rows / `295` setups), `v2.0` `M15` (`4 x 99,549` rows = `398,196` rows), plus `v3.0` multi-year `2018–2026` `M15` exit-parity cohorts (`200,020` rows on `EURUSD`/`GBPUSD`/`XAUUSD`, `172,321–172,323` rows on `USDJPY`: `smc_v3`, `smc_v3_xaulim`, `smc_v3_fxptp`).
+* `Python/backtest/`: Python backtesting and feature evaluation pipeline (`vector_backtester.py`, `smc_schema.py`). *(Updated with `Realized_R` partial-TP/BE accounting, per-trade `Risk_Reward` payouts, and causal single-row features; passing `pytest` 9/9 including preset schema validation)*
+* `Python/models/`: LightGBM / XGBoost classifier predicting trade setup win probabilities (`train_model.py`, `export_mql5.py`). *(Updated with `Realized_R`-weighted chronological `TimeSeriesSplit` OOF threshold calibration, parity cohort selection `smc_v3_xaulim` / `smc_v3_fxptp`, and zero-dependency GBDT tree export to MQL5.)*
+* `MQL5/Include/SMC/MLFilter.mqh`, `Tests/Test_MLFilter.mq5`, & `Tests/verify_all.ps1`: Native MQL5 GBDT evaluator (`CMLFilter`) routing `EURUSD:lightgbm@0.35`, `GBPUSD:xgboost@0.33`, `USDJPY:xgboost@0.30`, `XAUUSD:xgboost@0.42`, and `DEFAULT:xgboost@0.37` with Python↔MQL5 tree parity (`<= 2.3e-7`), plus unified automated runner covering all 17 MQL5 targets, all 13 `Test_*.mq5` scripts, and `pytest`. *(On strictly unseen `XAUUSD M15` Strategy Tester OOS `2025.10–2026.12`, `v3 xaulim` lifted performance from `PF=1.36 / EqDD=8.06%` to **`PF=2.60 / EqDD=3.46% / +$1,219.32`**, and across 30 months OOS `2024.06–2026.12` from `PF=1.27` to **`PF=1.71 / +$1,550.98`**.)*
 
 #### Acceptance Criteria
 - [x] Export script produces standardized CSV data matching Python schema. *(Verified via `ExportSMCFeatures.ex5` inside MT5 across M15/H1 and validated with `validate_feature_dataframe(..., require_full_export=True)`)*

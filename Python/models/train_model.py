@@ -71,7 +71,11 @@ def _build_classifier(model_type: str, random_state: int = 42) -> Any:
     raise ValueError(f"Unsupported model_type '{model_type}'. Expected 'lightgbm' or 'xgboost'.")
 
 
-def _select_best_threshold(y_true: np.ndarray, probs: np.ndarray) -> float:
+def _select_best_threshold(
+    y_true: np.ndarray,
+    probs: np.ndarray,
+    realized_r: Optional[np.ndarray] = None,
+) -> float:
     """Choose probability threshold from out-of-fold training probabilities."""
     base_wr = float(np.mean(y_true)) if len(y_true) > 0 else 0.35
     dynamic = [round(float(np.clip(base_wr + d, 0.25, 0.65)), 2) for d in (0.02, 0.05, 0.08, 0.12)]
@@ -85,9 +89,13 @@ def _select_best_threshold(y_true: np.ndarray, probs: np.ndarray) -> float:
         count = int(np.sum(mask))
         if count < max(15, int(0.15 * len(y_true))):
             continue
-        wr = float(np.mean(y_true[mask]))
-        # Proxy 2R expectancy weighted gently by sqrt(sample size)
-        score = (wr * 2.0 - (1.0 - wr)) * np.sqrt(count)
+        if realized_r is not None:
+            mean_r = float(np.mean(realized_r[mask]))
+            score = mean_r * np.sqrt(count)
+        else:
+            wr = float(np.mean(y_true[mask]))
+            # Proxy 2R expectancy weighted gently by sqrt(sample size)
+            score = (wr * 2.0 - (1.0 - wr)) * np.sqrt(count)
         if score > best_score:
             best_score = score
             best_thresh = th
@@ -96,8 +104,12 @@ def _select_best_threshold(y_true: np.ndarray, probs: np.ndarray) -> float:
 
 
 def _compute_oof_probabilities(
-    model_type: str, x_train: pd.DataFrame, y_train: pd.Series, seed: int
-) -> Tuple[np.ndarray, np.ndarray]:
+    model_type: str,
+    x_train: pd.DataFrame,
+    y_train: pd.Series,
+    seed: int,
+    realized_r_train: Optional[np.ndarray] = None,
+) -> Tuple[np.ndarray, np.ndarray, Optional[np.ndarray]]:
     """Generate chronological out-of-fold probabilities on x_train to calibrate threshold without leakage."""
     y_arr = y_train.to_numpy(dtype=int)
     n_samples = len(x_train)
@@ -118,9 +130,11 @@ def _compute_oof_probabilities(
         cut = max(10, int(n_samples * 0.75))
         fold_clf = _build_classifier(model_type, random_state=seed)
         fold_clf.fit(x_train.iloc[:cut], y_train.iloc[:cut])
-        return y_arr[cut:], fold_clf.predict_proba(x_train.iloc[cut:])[:, 1]
+        sub_r = realized_r_train[cut:] if realized_r_train is not None else None
+        return y_arr[cut:], fold_clf.predict_proba(x_train.iloc[cut:])[:, 1], sub_r
 
-    return y_arr[valid_mask], oof_probs[valid_mask]
+    sub_r = realized_r_train[valid_mask] if realized_r_train is not None else None
+    return y_arr[valid_mask], oof_probs[valid_mask], sub_r
 
 
 def train_and_evaluate(
@@ -152,14 +166,21 @@ def train_and_evaluate(
     x_train, x_test = x_all.iloc[:split_idx], x_all.iloc[split_idx:]
     y_train, y_test = y_all.iloc[:split_idx], y_all.iloc[split_idx:]
     oos_df = setup_df.iloc[split_idx:].reset_index(drop=True)
+    realized_r_train = (
+        pd.to_numeric(setup_df["Realized_R"].iloc[:split_idx], errors="coerce").fillna(0.0).to_numpy(dtype=float)
+        if "Realized_R" in setup_df.columns
+        else None
+    )
 
     candidate_types = ["lightgbm", "xgboost"] if model_type == "auto" else [model_type]
     results: Dict[str, Dict[str, Any]] = {}
     trained_models: Dict[str, Any] = {}
 
     for mtype in candidate_types:
-        y_oof, oof_probs = _compute_oof_probabilities(mtype, x_train, y_train, seed=seed)
-        threshold = _select_best_threshold(y_oof, oof_probs)
+        y_oof, oof_probs, oof_r = _compute_oof_probabilities(
+            mtype, x_train, y_train, seed=seed, realized_r_train=realized_r_train
+        )
+        threshold = _select_best_threshold(y_oof, oof_probs, realized_r=oof_r)
 
         clf = _build_classifier(mtype, random_state=seed)
         clf.fit(x_train, y_train)

@@ -18,6 +18,7 @@
 #include <SMC/ZoneEngine.mqh>
 #include <SMC/LiquidityEngine.mqh>
 #include <SMC/SignalGenerator.mqh>
+#include <SMC/RiskManager.mqh>
 
 //--- Exporter Configuration Inputs
 input group "=== Phase 13: ML Feature Export Configuration ==="
@@ -41,6 +42,17 @@ input bool            InpExpRequireCandleConf = true;           // Require Close
 input double          InpExpFvgProximityAtr   = 0.5;            // FVG / OB Proximity Tolerance (ATR)
 input double          InpExpMinStopAtrMult    = 1.2;            // Minimum Structural Stop Distance (ATR Multiple)
 input double          InpExpSlAtrBuffer       = 0.5;            // Stop Loss Structural ATR Buffer
+input double          InpExpMaxTriggerBodyAtr = 0.0;            // Max Trigger Candle Body ATR (<=0 disables)
+input bool            InpExpPersistBiasOnRange= false;          // Keep Trend Bias on Inside LH+HL Pullbacks
+input bool            InpExpUseLimitEntry     = false;          // Simulate FVG/OB Limit Retest Entry Fill
+input int             InpExpLimitExpiryBars   = 4;              // Limit Order Expiry (Trigger Bars)
+input bool            InpExpEnablePartialTP   = false;          // Simulate Partial TP Scaling in Labels
+input double          InpExpPartialTriggerR   = 1.1;            // Partial Close Trigger (R-Multiple)
+input double          InpExpPartialFraction   = 0.50;           // Fraction Closed at Partial TP
+input bool            InpExpEnableBreakEven   = false;          // Simulate Delayed Break-Even in Labels
+input double          InpExpBreakEvenTriggerR = 1.5;            // Break-Even Trigger (R-Multiple)
+input double          InpExpBreakEvenLockR    = 0.15;           // Break-Even Lock (R-Multiple)
+input double          InpExpBreakEvenAtrMult  = 1.5;            // Break-Even Trigger ATR Floor
 
 // Causal helper record tracking zone creation bar & formation ATR alongside SZone
 struct SCausalZoneTrack
@@ -156,6 +168,7 @@ public:
       if(periodSec <= 0) periodSec = 900;
 
       structure.Init(symbol, tf);
+      structure.SetPersistBiasOnRange(InpExpPersistBiasOnRange);
       data.ClearAll();
       cursor = -1;
       swingCount = 0;
@@ -983,6 +996,7 @@ void OnStart()
    sigGen.SetRequireFVGOrSweep(true);
    sigGen.SetRequireSweepOrCHoCH(InpExpRequireSweepCHoCH);
    sigGen.SetRequireRejectionCandle(InpExpRequireCandleConf);
+   sigGen.SetMaxTriggerBodyAtr(InpExpMaxTriggerBodyAtr);
 
    double point = SymbolInfoDouble(_Symbol, SYMBOL_POINT);
    if(point <= 0.0) point = 0.00001;
@@ -1028,7 +1042,8 @@ void OnStart()
              "Risk_Reward",
              "SL_ATR_Dist",
              "Has_HTF_POI",
-             "Has_CHoCH");
+             "Has_CHoCH",
+             "Realized_R");
 
    int minWarmup = InpSwingLeftBars + InpSwingRightBars + 20;
    int effectiveWarmup = MathMin(InpWarmupBars, MathMax(minWarmup, trigState.totalBars - InpForwardLookahead - 10));
@@ -1116,10 +1131,18 @@ void OnStart()
                                                   bid, ask, atr, baseMtfScore,
                                                   hasTrigSweep, trigSweep, trigState.hasFreshCHoCH, trigState.lastChochDir, sellSig);
 
-      if(InpExpRequireCandleConf)
+      if(InpExpRequireCandleConf || InpExpMaxTriggerBodyAtr > 0.0)
       {
-         if(hasBuy  && trigState.chronRates[i].close <= trigState.chronRates[i].open) hasBuy  = false;
-         if(hasSell && trigState.chronRates[i].close >= trigState.chronRates[i].open) hasSell = false;
+         if(CSignalGenerator::IsCandleExhausted(trigState.chronRates[i].open, trigState.chronRates[i].close, atr, InpExpMaxTriggerBodyAtr))
+         {
+            hasBuy  = false;
+            hasSell = false;
+         }
+         if(InpExpRequireCandleConf)
+         {
+            if(hasBuy  && trigState.chronRates[i].close <= trigState.chronRates[i].open) hasBuy  = false;
+            if(hasSell && trigState.chronRates[i].close >= trigState.chronRates[i].open) hasSell = false;
+         }
       }
 
       int setupDir = 0;
@@ -1136,47 +1159,126 @@ void OnStart()
          lastSigTime = chosenSig.signalTime;
       }
 
-      // 3. Conservative Forward Outcome Labeling using Exact Structural SL & TP
+      // 3. Conservative Forward Outcome Labeling (Parity with Limit Retest, Partial TP & Delayed BE)
       int targetWin = 0;
       int setupScore = 0;
       double riskReward = 0.0;
       double slAtrDist = 0.0;
+      double realizedR = 0.0;
       int hasHtfPoi = 0;
       int hasChoch = trigState.hasFreshCHoCH ? 1 : 0;
 
       if(setupDir != 0)
       {
+         bool   isBuySig  = (setupDir == 1);
          setupScore = chosenSig.confluenceScore;
-         riskReward = chosenSig.riskReward;
-         slAtrDist  = MathAbs(chosenSig.entryPrice - chosenSig.stopLoss) / atr;
          hasHtfPoi  = chosenSig.hasHTFZoneOrOB ? 1 : 0;
 
-         double entryP = trigState.chronRates[i + 1].open + ((setupDir == 1) ? spreadPrice : 0.0);
+         double entryP = trigState.chronRates[i + 1].open + (isBuySig ? spreadPrice : 0.0);
          double slP    = chosenSig.stopLoss;
          double tpP    = chosenSig.takeProfit;
+         int    fillBar = i + 1;
+         bool   filled  = true;
 
-         // Ensure next-bar open didn't gap past structural SL/TP
-         bool validFill = (setupDir == 1) ? (entryP > slP && entryP < tpP)
-                                          : (entryP < slP && entryP > tpP);
+         if(InpExpUseLimitEntry)
+         {
+            double limP = 0.0;
+            if(sigGen.SuggestLimitEntryPriceFromData(trigState.data, &setupState.data, _Symbol, isBuySig,
+                                                     chosenSig.entryPrice, atr, 1.5, limP))
+            {
+               double limRisk = isBuySig ? (limP - slP) : (slP - limP);
+               if(limRisk >= (atr * InpExpMinStopAtrMult))
+               {
+                  filled = false;
+                  int expEnd = MathMin(trigState.totalBars - InpForwardLookahead - 1, i + MathMax(1, InpExpLimitExpiryBars));
+                  for(int b = i + 1; b <= expEnd; b++)
+                  {
+                     bool slFirst = isBuySig ? (trigState.chronRates[b].low <= slP) : (trigState.chronRates[b].high >= slP);
+                     bool touched = isBuySig ? (trigState.chronRates[b].low <= (limP - spreadPrice))
+                                             : (trigState.chronRates[b].high >= limP);
+                     if(touched && !slFirst)
+                     {
+                        entryP  = limP;
+                        fillBar = b;
+                        filled  = true;
+                        break;
+                     }
+                     if(slFirst)
+                        break;
+                  }
+               }
+            }
+         }
+
+         double normRisk = isBuySig ? (entryP - slP) : (slP - entryP);
+         double normRew  = isBuySig ? (tpP - entryP) : (entryP - tpP);
+         bool validFill = filled && (normRisk > 0.0) && (normRew > 0.0);
+
          if(validFill)
          {
-            for(int fwd = i + 1; fwd <= i + InpForwardLookahead; fwd++)
+            riskReward = normRew / normRisk;
+            slAtrDist  = normRisk / atr;
+
+            double activeSL = slP;
+            double remFrac  = 1.0;
+            bool   partDone = false;
+            bool   beDone   = false;
+            double bankedR  = 0.0;
+            bool   closed   = false;
+
+            int endFwd = MathMin(trigState.totalBars - 1, fillBar + InpForwardLookahead);
+            for(int fwd = fillBar; fwd <= endFwd; fwd++)
             {
-               bool hitSL = (setupDir == 1) ? (trigState.chronRates[fwd].low  <= slP)
-                                            : (trigState.chronRates[fwd].high >= slP);
-               bool hitTP = (setupDir == 1) ? (trigState.chronRates[fwd].high >= tpP)
-                                            : (trigState.chronRates[fwd].low  <= tpP);
+               double barHi = trigState.chronRates[fwd].high;
+               double barLo = trigState.chronRates[fwd].low;
+               bool hitSL = isBuySig ? (barLo <= activeSL) : (barHi >= activeSL);
+               bool hitTP = isBuySig ? (barHi >= tpP)      : (barLo <= tpP);
+
+               // Conservative intra-bar tie-breaker: SL evaluates before TP/scaling
                if(hitSL)
                {
-                  targetWin = 0; // Conservative: SL wins ties within same bar
+                  double slR = isBuySig ? ((activeSL - entryP) / normRisk) : ((entryP - activeSL) / normRisk);
+                  realizedR = bankedR + remFrac * slR;
+                  closed    = true;
                   break;
                }
                if(hitTP)
                {
-                  targetWin = 1;
+                  realizedR = bankedR + remFrac * riskReward;
+                  closed    = true;
                   break;
                }
+
+               double favDist = isBuySig ? (barHi - entryP) : (entryP - barLo);
+               if(InpExpEnablePartialTP && !partDone && InpExpPartialTriggerR > 0.0)
+               {
+                  double partArm = MathMax(atr * 1.0, normRisk * InpExpPartialTriggerR);
+                  if(favDist >= partArm)
+                  {
+                     double bankTrigR = partArm / normRisk;
+                     bankedR += InpExpPartialFraction * bankTrigR;
+                     remFrac -= InpExpPartialFraction;
+                     partDone = true;
+                  }
+               }
+               if(InpExpEnableBreakEven && !beDone)
+               {
+                  double beTrig = MathMax(InpExpBreakEvenAtrMult * atr, normRisk * MathMax(1.0, InpExpBreakEvenTriggerR));
+                  if(favDist >= beTrig)
+                  {
+                     activeSL = CRiskManager::ComputeBreakEvenPrice(_Symbol, isBuySig, entryP, normRisk, atr, InpExpBreakEvenLockR);
+                     beDone   = true;
+                  }
+               }
             }
+
+            if(!closed)
+            {
+               double lastClose = trigState.chronRates[endFwd].close;
+               double openR     = isBuySig ? ((lastClose - entryP) / normRisk) : ((entryP - lastClose) / normRisk);
+               realizedR        = bankedR + remFrac * openR;
+            }
+            targetWin = (realizedR >= 0.80) ? 1 : 0;
          }
          else
          {
@@ -1184,6 +1286,7 @@ void OnStart()
             setupScore = 0;
             riskReward = 0.0;
             slAtrDist  = 0.0;
+            realizedR  = 0.0;
             hasHtfPoi  = 0;
          }
       }
@@ -1214,7 +1317,8 @@ void OnStart()
                 DoubleToString(riskReward, 2),
                 DoubleToString(slAtrDist, 4),
                 hasHtfPoi,
-                hasChoch);
+                hasChoch,
+                DoubleToString(realizedR, 4));
 
       exportedRows++;
    }
