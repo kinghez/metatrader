@@ -1,0 +1,28 @@
+; InstitutionalSMC_EA Preset: USDCHF H1 Swing NoBE (D1/H4/H1 + 24/5 + Exhaustion Guard + Tight FVG + Full 2.0R Runner)
+; Verified 5-Year (2021.01.01-2025.12.31, Model=1): PF 1.58, Sharpe 3.73, RF 1.72, EqDD 6.16%, +$1,164.09 (41 trades, 48.78% WR)
+; Verified 19M OOS (2024.06-2025.12): PF 1.62, EqDD 4.40%, +$356.36 | 25-26 OOS: PF 1.46, EqDD 4.62%, +$370.81 | 6Y: PF 1.33, EqDD 6.16%, +$836.58
+; Attach InstitutionalSMC_EA to USDCHF H1 chart.
+InpMacroTimeframe=16408
+InpSetupTimeframe=16388
+InpTriggerTimeframe=0
+InpTriggerSwingLeft=5
+InpTriggerSwingRight=5
+InpTriggerMinSwingBars=8
+InpPersistBiasOnRange=false
+InpRequireHTFPOI=true
+InpRequireSetupHarmony=true
+InpRequireFVGMitigation=true
+InpRequireSweepOrCHoCH=false
+InpRequireCandleConfirm=true
+InpFvgProximityAtr=0.25
+InpMinStopAtrMult=1.5
+InpMaxTriggerBodyAtr=1.2
+InpUseLimitEntry=false
+InpUseMLFilter=false
+InpMLMinProbability=0.0
+InpUseSessionFilter=false
+InpEnableBreakEven=false
+InpEnablePartialTP=false
+InpEnableTrailingStop=false
+InpRiskPercent=1.0
+InpMinRiskRewardRatio=2.0

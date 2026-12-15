@@ -170,15 +170,17 @@ public:
       return (okMacro && okSetup && okTrigger);
    }
 
-   // Dynamic timeframe configuration
+   // Dynamic timeframe configuration (skip premature _Symbol Init when caller invokes Init(symbol) next)
    void SetTimeframes(const ENUM_TIMEFRAMES macroTF,
                       const ENUM_TIMEFRAMES setupTF,
-                      const ENUM_TIMEFRAMES triggerTF)
+                      const ENUM_TIMEFRAMES triggerTF,
+                      const bool reinit = true)
    {
       m_macroTF   = macroTF;
       m_setupTF   = setupTF;
       m_triggerTF = triggerTF;
-      Init(m_symbol);
+      if(reinit)
+         Init(m_symbol);
    }
 
    // Configure independent Trigger pivot sensitivity without altering Macro/Setup stability

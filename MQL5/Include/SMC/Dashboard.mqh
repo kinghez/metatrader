@@ -139,6 +139,19 @@ private:
    SDashboardData       m_lastData;
    bool                 m_hasData;
 
+   // Cached Multi-Asset Portfolio Watchlist State
+   string               m_portSymbols[];
+   ENUM_TIMEFRAMES      m_portPeriods[];
+   ENUM_TREND_BIAS      m_portBiases[];
+   int                  m_portScores[];
+   int                  m_portOpenPos[];
+   bool                 m_portReady[];
+   bool                 m_portML[];
+   int                  m_portTotalOpen;
+   int                  m_portMaxTotalOpen;
+   bool                 m_hasPortData;
+   bool                 m_portHasMainDash;
+
    // Scaler Helpers for High-DPI Displays (1080p, 1440p, 4K, 8K)
    int Scale(const int val) const
    {
@@ -449,7 +462,11 @@ public:
       m_clrValProfitNeg(C'255,70,70'),
       m_clrBtnBg(C'32,44,62'),
       m_clrBtnText(clrWhite),
-      m_hasData(false)
+      m_hasData(false),
+      m_portTotalOpen(0),
+      m_portMaxTotalOpen(0),
+      m_hasPortData(false),
+      m_portHasMainDash(false)
    {
       UpdateDpiScale();
    }
@@ -509,6 +526,99 @@ public:
       m_collapsed = !m_collapsed;
       if(m_hasData)
          Render(m_lastData);
+      if(m_hasPortData)
+         RenderPortfolioWatchlist();
+   }
+
+   void UpdatePortfolioWatchlist(const string &symbols[],
+                                 const ENUM_TIMEFRAMES &periods[],
+                                 const ENUM_TREND_BIAS &biases[],
+                                 const int &scores[],
+                                 const int &openPos[],
+                                 const bool &ready[],
+                                 const bool &mlOn[],
+                                 const int totalOpen,
+                                 const int maxTotalOpen,
+                                 const bool hasMainDash)
+   {
+      if(!m_enabled)
+         return;
+
+      int n = ArraySize(symbols);
+      ArrayResize(m_portSymbols, n);
+      ArrayResize(m_portPeriods, n);
+      ArrayResize(m_portBiases,  n);
+      ArrayResize(m_portScores,  n);
+      ArrayResize(m_portOpenPos, n);
+      ArrayResize(m_portReady,   n);
+      ArrayResize(m_portML,      n);
+
+      for(int i = 0; i < n; i++)
+      {
+         m_portSymbols[i] = symbols[i];
+         m_portPeriods[i] = periods[i];
+         m_portBiases[i]  = biases[i];
+         m_portScores[i]  = scores[i];
+         m_portOpenPos[i] = openPos[i];
+         m_portReady[i]   = ready[i];
+         m_portML[i]      = mlOn[i];
+      }
+      m_portTotalOpen    = totalOpen;
+      m_portMaxTotalOpen = maxTotalOpen;
+      m_portHasMainDash  = hasMainDash;
+      m_hasPortData      = (n > 0);
+
+      RenderPortfolioWatchlist();
+   }
+
+   void RenderPortfolioWatchlist()
+   {
+      if(!m_enabled || !m_hasPortData)
+         return;
+
+      int n = ArraySize(m_portSymbols);
+      if(n <= 0)
+         return;
+
+      int shown = MathMin(n, 10);
+      int xOff  = m_portHasMainDash ? (m_collapsed ? Scale(342) : Scale(292)) : 0;
+      int width = Scale(310);
+      int hdrH  = Scale(30);
+      int rowH  = Scale(20);
+      int totalH = hdrH + Scale(10) + shown * rowH + Scale(8);
+
+      SetRectLabel("PORT_BG",  xOff, 0, width, totalH, m_clrBg, m_clrBorder);
+      SetRectLabel("PORT_HDR", xOff, 0, width, hdrH, m_clrBgHeader, m_clrBorder);
+      SetLabel("PORT_TITLE", "PORTFOLIO WATCHLIST", xOff + Scale(10), Scale(5), m_clrTitle, 9, true, true);
+
+      string capStr = (m_portMaxTotalOpen > 0)
+                      ? StringFormat("Active Slots: %d | Open: %d/%d", n, m_portTotalOpen, m_portMaxTotalOpen)
+                      : StringFormat("Active Slots: %d | Open: %d", n, m_portTotalOpen);
+      SetLabel("PORT_SUB", capStr, xOff + Scale(10), Scale(18), m_clrSubtitle, 7, false, true);
+
+      for(int i = 0; i < shown; i++)
+      {
+         int y = hdrH + Scale(6) + i * rowH;
+         string idxStr = IntegerToString(i);
+         string symLabel = StringFormat("%s %s", m_portSymbols[i], CUtilities::PeriodToString(m_portPeriods[i]));
+         if(StringLen(symLabel) > 16)
+            symLabel = StringSubstr(symLabel, 0, 16);
+
+         color biasClr = (m_portBiases[i] == BIAS_BULLISH) ? m_clrValBullish
+                         : ((m_portBiases[i] == BIAS_BEARISH) ? m_clrValBearish : m_clrValNeutral);
+         string biasTxt = StringFormat("%s (%d%%)", CUtilities::BiasToString(m_portBiases[i]), m_portScores[i]);
+         string metaTxt = StringFormat("%s|P:%d|%s",
+                                       (m_portML[i] ? "ML" : "PA"),
+                                       m_portOpenPos[i],
+                                       (m_portReady[i] ? "OK" : "SYNC"));
+         color metaClr = (m_portOpenPos[i] > 0) ? m_clrValProfitPos : (m_portReady[i] ? m_clrLabel : m_clrValWarning);
+
+         SetLabel("PORT_S_" + idxStr, symLabel, xOff + Scale(10),  y, m_clrValNeutral, 8, true,  true);
+         SetLabel("PORT_B_" + idxStr, biasTxt,  xOff + Scale(138), y, biasClr,         8, true,  true);
+         SetLabel("PORT_M_" + idxStr, metaTxt,  xOff + Scale(220), y, metaClr,         7, false, true);
+      }
+
+      ChartRedraw(m_chartId);
    }
 
    //+------------------------------------------------------------------+
@@ -739,7 +849,7 @@ public:
 
       if(spreadFilter != NULL)
       {
-         data.isRollover = spreadFilter.IsRolloverWindow();
+         data.isRollover = spreadFilter.IsRolloverWindow(symbol);
          data.isSpreadOk = spreadFilter.IsSpreadPermissible(symbol);
       }
       else

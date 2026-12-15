@@ -1,0 +1,34 @@
+; InstitutionalSMC_EA Preset: GBPNZD H1 Session Swing (D1/H4/H1 + 07:00-17:00 + Exhaustion Guard + Tight FVG + Partial TP + Delayed BE)
+; Verified 6-Year (2021.01.01-2026.12.04, Model=1): PF 3.25, Sharpe 12.01, RF 4.95, EqDD 1.94%, +$1,078.00 (29 trades, 82.76% WR)
+; Verified 5-Year (2021.01.01-2025.12.31, Model=1): PF 3.11, EqDD 1.84%, +$1,008.77 (27 trades, 81.48% WR) | 25-26 OOS: PF 4.30, EqDD 1.94%, +$337.91
+; Attach InstitutionalSMC_EA to GBPNZD H1 chart.
+InpMacroTimeframe=16408
+InpSetupTimeframe=16388
+InpTriggerTimeframe=0
+InpTriggerSwingLeft=5
+InpTriggerSwingRight=5
+InpTriggerMinSwingBars=8
+InpPersistBiasOnRange=false
+InpRequireHTFPOI=true
+InpRequireSetupHarmony=true
+InpRequireFVGMitigation=true
+InpRequireSweepOrCHoCH=false
+InpRequireCandleConfirm=true
+InpFvgProximityAtr=0.25
+InpMinStopAtrMult=1.5
+InpMaxTriggerBodyAtr=1.2
+InpUseLimitEntry=false
+InpUseMLFilter=false
+InpMLMinProbability=0.0
+InpUseSessionFilter=true
+InpSessionStartHour=7
+InpSessionEndHour=17
+InpEnableBreakEven=true
+InpBreakEvenTriggerR=1.5
+InpBreakEvenLockR=0.15
+InpEnablePartialTP=true
+InpPartialTriggerR=1.1
+InpPartialFraction=0.50
+InpEnableTrailingStop=false
+InpRiskPercent=1.0
+InpMinRiskRewardRatio=2.0

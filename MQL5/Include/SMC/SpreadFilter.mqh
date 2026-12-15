@@ -28,6 +28,12 @@ private:
    int                  m_fridayCloseHour;
    int                  m_sundayOpenHour;
    bool                 m_useGmtTime;
+   bool                 m_bypassScheduleOnSynthetics;
+
+   bool ShouldBypassSchedule(const string symbol) const
+   {
+      return (m_bypassScheduleOnSynthetics && symbol != "" && CUtilities::IsSynthetic24x7Symbol(symbol));
+   }
 
 public:
    // Default Constructor
@@ -41,7 +47,8 @@ public:
       m_closeOnFridayNight(true),
       m_fridayCloseHour(18),
       m_sundayOpenHour(23),
-      m_useGmtTime(false)
+      m_useGmtTime(false),
+      m_bypassScheduleOnSynthetics(true)
    {
    }
 
@@ -61,7 +68,8 @@ public:
       m_closeOnFridayNight(true),
       m_fridayCloseHour(18),
       m_sundayOpenHour(23),
-      m_useGmtTime(false)
+      m_useGmtTime(false),
+      m_bypassScheduleOnSynthetics(true)
    {
    }
 
@@ -69,9 +77,11 @@ public:
    {
    }
 
-   void SetMaxSpreadPips(const double pips)      { m_maxSpreadPips = pips; }
-   void SetRolloverFilter(const bool enabled)    { m_useRolloverFilter = enabled; }
-   void SetUseGMT(const bool useGmt)             { m_useGmtTime = useGmt; }
+   void SetMaxSpreadPips(const double pips)             { m_maxSpreadPips = pips; }
+   void SetRolloverFilter(const bool enabled)           { m_useRolloverFilter = enabled; }
+   void SetUseGMT(const bool useGmt)                    { m_useGmtTime = useGmt; }
+   void SetBypassScheduleOnSynthetics(const bool bypass){ m_bypassScheduleOnSynthetics = bypass; }
+   bool IsBypassScheduleOnSynthetics() const            { return m_bypassScheduleOnSynthetics; }
    void SetWeekendGuard(const bool enabled, const int fridayCloseHour = 18, const int sundayOpenHour = 23)
    {
       m_closeOnFridayNight = enabled;
@@ -110,9 +120,9 @@ public:
       return IsSpreadAcceptable(symbol);
    }
 
-   bool IsRolloverWindow() const
+   bool IsRolloverWindow(const string symbol = "") const
    {
-      return IsInRolloverWindow();
+      return IsInRolloverWindow(symbol);
    }
 
    double GetCurrentSpreadPips(const string symbol) const
@@ -121,14 +131,14 @@ public:
       return CUtilities::PointsToPips((double)spreadPoints, symbol);
    }
 
-   // Check if currently inside the daily bank rollover blackout window (23:45 - 00:30)
-   bool IsInRolloverWindow() const
+   // Deterministic rollover check at explicit timestamp (respects 24/7 synthetic bypass)
+   bool IsInRolloverWindowAt(const datetime nowTime, const string symbol = "") const
    {
-      if(!m_useRolloverFilter)
+      if(!m_useRolloverFilter || ShouldBypassSchedule(symbol))
          return false;
 
       MqlDateTime dt;
-      TimeToStruct(m_useGmtTime ? TimeGMT() : TimeCurrent(), dt);
+      TimeToStruct(nowTime, dt);
       int currentMinutes = dt.hour * 60 + dt.min;
       int startMinutes   = m_rolloverStartHour * 60 + m_rolloverStartMin;
       int endMinutes     = m_rolloverEndHour * 60 + m_rolloverEndMin;
@@ -148,14 +158,20 @@ public:
       return false;
    }
 
-   // Check if approaching Friday market close or initial Sunday open rollover
-   bool IsWeekendCloseWindow() const
+   // Check if currently inside the daily bank rollover blackout window (23:45 - 00:30)
+   bool IsInRolloverWindow(const string symbol = "") const
    {
-      if(!m_closeOnFridayNight)
+      return IsInRolloverWindowAt(m_useGmtTime ? TimeGMT() : TimeCurrent(), symbol);
+   }
+
+   // Deterministic weekend close check at explicit timestamp
+   bool IsWeekendCloseWindowAt(const datetime nowTime, const string symbol = "") const
+   {
+      if(!m_closeOnFridayNight || ShouldBypassSchedule(symbol))
          return false;
 
       MqlDateTime dt;
-      TimeToStruct(m_useGmtTime ? TimeGMT() : TimeCurrent(), dt);
+      TimeToStruct(nowTime, dt);
       // 5 = Friday late session, 0 = Sunday thin liquidity open
       if(dt.day_of_week == 5 && dt.hour >= m_fridayCloseHour)
          return true;
@@ -165,15 +181,27 @@ public:
       return false;
    }
 
-   // True when open trades should be flattened ahead of the weekend gap
-   bool IsWeekendFlattenWindow() const
+   // Check if approaching Friday market close or initial Sunday open rollover
+   bool IsWeekendCloseWindow(const string symbol = "") const
    {
-      if(!m_closeOnFridayNight)
+      return IsWeekendCloseWindowAt(m_useGmtTime ? TimeGMT() : TimeCurrent(), symbol);
+   }
+
+   // Deterministic weekend flatten check at explicit timestamp
+   bool IsWeekendFlattenWindowAt(const datetime nowTime, const string symbol = "") const
+   {
+      if(!m_closeOnFridayNight || ShouldBypassSchedule(symbol))
          return false;
 
       MqlDateTime dt;
-      TimeToStruct(m_useGmtTime ? TimeGMT() : TimeCurrent(), dt);
+      TimeToStruct(nowTime, dt);
       return (dt.day_of_week == 5 && (dt.hour > 20 || (dt.hour == 20 && dt.min >= 45)));
+   }
+
+   // True when open trades should be flattened ahead of the weekend gap
+   bool IsWeekendFlattenWindow(const string symbol = "") const
+   {
+      return IsWeekendFlattenWindowAt(m_useGmtTime ? TimeGMT() : TimeCurrent(), symbol);
    }
 
    // Combined execution safety evaluator
@@ -182,10 +210,10 @@ public:
       if(!IsSpreadAcceptable(symbol, atr, maxSpreadAtrRatio))
          return false;
 
-      if(IsInRolloverWindow())
+      if(IsInRolloverWindow(symbol))
          return false;
 
-      if(IsWeekendCloseWindow())
+      if(IsWeekendCloseWindow(symbol))
          return false;
 
       return true;

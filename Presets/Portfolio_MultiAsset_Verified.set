@@ -1,0 +1,21 @@
+; InstitutionalSMC_EA Preset: Single-Chart Multi-Asset Portfolio (Deriv-Demo Recommended 0.5% Risk)
+; Attach ONE EA instance to ANY chart (e.g. XAUUSD M15 or EURUSD H1).
+; Automatically manages each pair on its verified timeframes & rules:
+;   XAUUSD      -> H4/H1/M15 | Limit=ON  | Body=0     | ML=ON  | NoBE/NoPTP
+;   GBPUSD      -> D1/H4/H1  | Sess 07-17 | BOS=ON    | FvgProx=0.25 | PartialTP + DelayedBE
+;   US Tech 100 -> H4/H1/M15 | Sess 07-20 | Limit=ON  | Body=0 | NoBE/NoPTP
+;   GBPNZD      -> D1/H4/H1  | Sess 07-17 | BOS=OFF   | FvgProx=0.25 | PartialTP + DelayedBE
+;   EURGBP      -> D1/H4/H1  | Sess 07-17 | BOS=ON    | FvgProx=0.25 | PartialTP + DelayedBE
+;   USDCHF      -> D1/H4/H1  | 24/5       | BOS=OFF   | FvgProx=0.25 | NoBE/NoPTP
+; (Optional 7th slot: append ",EURUSD" for PF=1.54, EqDD=3.51%, 161 trades in 25-26 OOS)
+InpEnableMultiAsset=true
+InpPortfolioSymbols=XAUUSD,GBPUSD,US Tech 100,GBPNZD,EURGBP,USDCHF
+InpUseAssetPresetProfiles=true
+InpMaxTotalOpenPositions=4
+InpMaxOpenPositions=1
+InpRiskPercent=0.5
+InpMinRiskRewardRatio=2.0
+InpUseNewsFilter=true
+InpUseGmtRollover=true
+InpFlattenBeforeWeekend=true
+InpMaxDailyDrawdownPct=3.0

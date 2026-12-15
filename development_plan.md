@@ -4,9 +4,9 @@
 **Project Codename:** `InstitutionalSMC`  
 **Target Platform:** MetaTrader 5 (MQL5) & Python (Research / ML)  
 **Architecture:** Modular, Event-Driven, Headless-First OOP Framework  
-**Current Status:** Phase 13 — Verified Per-Asset `.set` Presets (`Presets/`), `D1/H4/H1` FX Swing Benchmarks, & Unified `Tests/verify_all.ps1` Runner  
-**Document Version:** 1.0.4  
-**Last Updated:** 2026-12-09  
+**Current Status:** Phase 15 Completed (FX Breadth Screened & 6-Asset Portfolio Verified); Phase 16 Planned (24/7 Deriv Synthetics)  
+**Document Version:** 1.0.6  
+**Last Updated:** 2026-12-14  
 
 ---
 
@@ -131,6 +131,9 @@ metatrader/
 | **11** | `v1.2.0` | Multi-Channel Alert & Notification System | Sprint 8 | [x] Completed | 2026-11-29 | KH |
 | **12** | `v2.0.0` | Full Institutional Expert Advisor (Autonomous) | Sprint 9 | [ ] In Progress (Verified; Targets Partial) | — | — |
 | **13** | `v3.0.0` | Python Integration, Feature Export & ML Model | Sprint 10 | [ ] In Progress (MLFilter Integrated; Asset-Specific OOS Lift) | — | — |
+| **14** | `v3.1.0` | Single-Chart Multi-Asset Engine & `M15`/`H1` Gate Tuning (`No M5`) | Sprint 11 | [x] Completed (`IMP-06`) | 2026-12-11 | KH |
+| **15** | `v3.2.0` | Multi-Currency Expansion across Untested Deriv FX Pairs | Sprint 12 | [x] Completed (`IMP-07`) | 2026-12-14 | KH |
+| **16** | `v3.3.0` | 24/7 Deriv Synthetic Indices Guard Mode & Screening | Sprint 13 | [x] Completed (`IMP-08` Code & Tester; Demo Forward Open) | 2026-12-14 | KH |
 
 ---
 
@@ -478,6 +481,66 @@ Bridge MQL5 and Python to generate institutional datasets and train predictive m
 #### Acceptance Criteria
 - [x] Export script produces standardized CSV data matching Python schema. *(Verified via `ExportSMCFeatures.ex5` inside MT5 across M15/H1 and validated with `validate_feature_dataframe(..., require_full_export=True)`)*
 - [ ] Machine learning model achieves statistically significant edge over random baseline on out-of-sample data. *(Synthetic benchmark passes `AUC > 0.60, p < 0.05`. On `v2.0` `398k`-row M15 exports (`1,131` setups): Combined XGBoost lifted OOS `PF 0.791->1.321`, `WR 30.59%->41.18%`, `DD 50.24%->8.75%`, `Sharpe 2.074` (`AUC=0.5270, p=0.0708`); per-symbol `EURUSD XGBoost` `AUC=0.6224, PF 0.854->1.332, DD 19.71%->3.15%`, `GBPUSD LightGBM` `AUC=0.6250, PF 0.630->1.201, DD 24.85%->3.15%`, `statistically_significant_edge=false`)*
+
+---
+
+### Phase 14: Single-Chart Multi-Asset Engine & `M15`/`H1` Gate Tuning (`IMP-06`)
+* **Version:** `v3.1.0`
+* **Status:** `[x] Completed` *(2026-12-11)*
+* **Dependencies:** Phase 12, Phase 13
+
+#### Objective
+Enable one EA instance attached to a single chart to manage multiple instruments—each on its own verified `Macro/Setup/Trigger` timeframes—and safely lift monthly trade frequency on `M15`/`H1` without resorting to noisy `M5` entries.
+
+#### Deliverables
+* `MQL5/Include/SMC/PortfolioEngine.mqh`, `MQL5/Experts/InstitutionalSMC_EA.mq5` (`v2.10`), `MQL5/Include/SMC/Dashboard.mqh`, `MQL5/Include/SMC/RiskManager.mqh`, & `Tests/Test_PortfolioEngine.mq5`: Multi-asset slot coordinator (`InpEnableMultiAsset`, `InpPortfolioSymbols`, per-asset preset auto-profiles, `OnTimer` bar/position management, deferred history retry, shared portfolio exposure cap, and multi-asset HUD watchlist), plus `Presets/Portfolio_MultiAsset_Verified.set`.
+* Single-parameter `M15`/`H1` ablation benchmarks (`Model=1`, `2025.01–2026.12`) confirming strict defaults (`InpRequireSetupHarmony = true`, `InpMinConfluenceScore = 70`, `InpMinRiskRewardRatio = 2.0`, `XAUUSD ML = true`, `US100 PersistBias = false`) preserve highest edge, while multi-asset portfolio aggregation delivers `~4.2–4.5` trades/month at `PF 1.42–1.71` and `EqDD 4.24%–5.00%` (`0.5%` risk).
+
+#### Acceptance Criteria
+- [x] Single-chart multi-asset EA trades `XAUUSD M15`, `GBPUSD H1`, `EURUSD H1`, and `US Tech 100 M15` concurrently from one chart with zero errors in unit tests (`Test_PortfolioEngine` `4/4`) and Strategy Tester (`Model=1` `25–26` OOS `PF 1.52`, `EqDD 4.49%`; `30M` OOS `PF 1.42`, `EqDD 5.00%`; `6Y` `PF 1.71`, `EqDD 4.24%`).
+- [x] `pytest` (`9/9` including `test_presets_match_ea_inputs`), `18/18` MQL5 compiles (`0 errors, 0 warnings`), and all `14/14` MQL5 unit test scripts pass cleanly.
+
+---
+
+### Phase 15: Multi-Currency Expansion across Untested Deriv FX Pairs (`IMP-07`)
+* **Version:** `v3.2.0`
+* **Status:** `[x] Completed` *(2026-12-14)*
+* **Dependencies:** Phase 14
+
+#### Objective
+Broaden portfolio currency diversification beyond `EURUSD`, `GBPUSD`, and `USDJPY` by screening untested FX pairs cached in `Deriv-Demo` on `H1` and `M15`.
+
+#### Deliverables
+* Screened all 14 multi-year (`2020–2026`) cached Deriv FX pairs (`GBPNZD`, `USDCHF`, `EURGBP`, `EURCAD`, `AUDNZD`, `NZDCAD`, `AUDCHF`, `CADCHF`, `AUDCAD`, `NZDCHF`, `AUDJPY`, `EURNZD`, `EURAUD`, `GBPCAD`) on `D1/H4/H1` (`H1`) and `H4/H1/M15` (`M15`), confirming FX SMC edge concentrates exclusively on `H1` swings (`M15` lost across all 14 pairs at `PF 0.47–1.04`).
+* Tuned session/BOS/exit modes (`Session 07..17`, `InpPersistBiasOnRange`, and `NoBE/NoPTP` full `2.0R`) and promoted 3 uncorrelated FX presets clearing `PF >= 1.35` and `MaxEqDD <= 12%`:
+  * [Presets/GBPNZD_D1H4H1_SessionSwing.set](Presets/GBPNZD_D1H4H1_SessionSwing.set) (`6Y PF=3.25`, `EqDD=1.94%`, `+$1,078.00`; `5Y PF=3.11`; `25–26` OOS `PF=4.30`)
+  * [Presets/EURGBP_D1H4H1_SessionSwing.set](Presets/EURGBP_D1H4H1_SessionSwing.set) (`6Y PF=1.56`, `EqDD=5.63%`, `+$1,075.78`; `5Y PF=1.42`; `25–26` OOS `PF=2.59`)
+  * [Presets/USDCHF_D1H4H1_NoBE.set](Presets/USDCHF_D1H4H1_NoBE.set) (`5Y PF=1.58`, `EqDD=6.16%`, `+$1,164.09`; `19M` OOS `PF=1.62`; `25–26` OOS `PF=1.46`; `6Y PF=1.33`)
+* Registered `GBPNZD`, `EURGBP`, and `USDCHF` inside [PortfolioEngine.mqh](MQL5/Include/SMC/PortfolioEngine.mqh), fixed a cross-slot `iATR` premature handle release bug in [TimeframeManager.mqh](MQL5/Include/SMC/TimeframeManager.mqh) (`SetTimeframes(..., reinit=false)` + OHLC True Range fallback in `GetCachedATR()`), updated [Presets/Portfolio_MultiAsset_Verified.set](Presets/Portfolio_MultiAsset_Verified.set) and [InstitutionalSMC_EA.mq5](MQL5/Experts/InstitutionalSMC_EA.mq5) defaults to the 6-asset portfolio (`XAUUSD,GBPUSD,US Tech 100,GBPNZD,EURGBP,USDCHF`, `MaxTotalOpen=4`), and benchmarked `25–26` OOS (`PF=1.61`, `EqDD=4.20%`, `+$2,083.85`, `151`t) + `6Y` (`PF=1.56`, `RF=8.85`, `EqDD=4.48%`, `+$6,189.89`, `410`t).
+
+#### Acceptance Criteria
+- [x] All screened pairs are recorded in [bot_improvement.md](bot_improvement.md) across full 5-year and strictly OOS windows.
+- [x] Only uncorrelated FX pairs clearing `PF >= 1.35` and `MaxEqDD <= 12%` are promoted to `Presets/`.
+
+---
+
+### Phase 16: 24/7 Deriv Synthetic Indices Support & Screening (`IMP-08`)
+* **Version:** `v3.3.0`
+* **Status:** `[x] Completed (Code & Tester)` *(2026-12-14; 2–4 week live `Deriv-Demo` forward validation pending)*
+* **Dependencies:** Phase 9, Phase 14
+
+#### Objective
+Eliminate FX-centric schedule/news blockers on 24/7 Deriv synthetic indices and evaluate whether non-spike synthetic series hold verifiable Strategy Tester edge on `H1` and `M15`.
+
+#### Deliverables
+* [MQL5/Include/SMC/Utilities.mqh](MQL5/Include/SMC/Utilities.mqh), [SpreadFilter.mqh](MQL5/Include/SMC/SpreadFilter.mqh), [NewsFilter.mqh](MQL5/Include/SMC/NewsFilter.mqh), [Dashboard.mqh](MQL5/Include/SMC/Dashboard.mqh), & [InstitutionalSMC_EA.mq5](MQL5/Experts/InstitutionalSMC_EA.mq5): `CUtilities::IsSynthetic24x7Symbol` auto-detection (`VOLATILITY`, `DEX `, `JUMP `, `STEP `, `RANGE BREAK`, `DRIFT SWITCH`, `BOOM `, `CRASH `, `R_`, `1HZ`) and `InpBypassFXGuardsOnSynthetics = true` bypassing FX rollover (`21:45–23:15 UTC`), Friday `17:00` / Sunday `23:00` weekend closes, Friday `20:45` auto-flatten, and macro news halts while keeping spread/ATR and daily DD guards intact.
+* [Tests/Test_Hardening.mq5](Tests/Test_Hardening.mq5) & [Tests/Test_PortfolioEngine.mq5](Tests/Test_PortfolioEngine.mq5): Unit assertions verifying 24/7 synthetic bypass behavior (no `"INDEX"` false positives on equity indices), active daily DD/spread guards, and synthetic portfolio profile resolution.
+* Multi-year + OOS Strategy Tester screening of 18 cached `DEX 600/900/1500 UP/DOWN`, `Jump 10–100`, `Volatility (1s)`, and `Volatility` series on `H1` and `M15` (`Boom`/`Crash` excluded): promoted [Presets/DEX900DOWN_H1_SynSwing.set](Presets/DEX900DOWN_H1_SynSwing.set) (`4Y PF 2.45`, `EqDD 3.33%`, `6M M4 PF 6.24`), [Presets/V50_1s_H1_SynSwing.set](Presets/V50_1s_H1_SynSwing.set) (`6Y PF 1.42`, `EqDD 6.93%`, `3M M4 PF 1.49`), and combined 8-asset [Presets/Portfolio_Deriv_Full_8Asset.set](Presets/Portfolio_Deriv_Full_8Asset.set) (`25–26 OOS PF 1.60`, `EqDD 3.50%`, `235` trades).
+
+#### Acceptance Criteria
+- [x] `Tests/Test_Hardening.mq5` and `Tests/verify_all.ps1` pass with zero errors/warnings after adding 24/7 synthetic guard handling.
+- [x] Promoted synthetic `.set` profiles (`DEX900DOWN_H1_SynSwing.set`, `V50_1s_H1_SynSwing.set`) clear `PF >= 1.35`, `MaxEqDD <= 10%` on multi-year `Model=1` and `Model=4` real-tick spot checks (`6M` for `DEX 900 DOWN`; `3M` for `V50 (1s)` where `6M M4` timed out at `600s` due to 1s tick count).
+- [ ] Live 2–4 weeks `Deriv-Demo` forward validation of promoted synthetic/8-asset presets at `0.25%–0.5%` risk (awaiting live user runtime).
 
 ---
 

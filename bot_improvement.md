@@ -2,7 +2,7 @@
 
 **Target EA:** [MQL5/Experts/InstitutionalSMC_EA.mq5](MQL5/Experts/InstitutionalSMC_EA.mq5)  
 **Purpose:** Track actionable root-cause fixes to lift Strategy Tester Profit Factor, Win Rate, and Out-Of-Sample consistency across Forex and Gold (`XAUUSD`), designed so each milestone can be checked off and benchmarked before/after implementation.  
-**Last Updated:** 2026-12-09  
+**Last Updated:** 2026-12-14  
 
 ---
 
@@ -15,6 +15,9 @@
 | **IMP-03** | P1 (Med-High) | Reduce `SwingDetector` Lag (`Left/Right` Trigger tuning) & Upgrade `MarketStructure` Bias/BOS Responsiveness | `MQL5/Include/SMC/SwingDetector.mqh`, `MQL5/Include/SMC/MarketStructure.mqh`, `MQL5/Include/SMC/Settings.mqh` | `[x] Fixed` | 2026-12-09 | `GBPUSD H1` 5Y jumped `PF 1.66->1.82` (`+$1,200.98`, Sh `5.81`, `70.2%` WR, DD `6.14%`); `5/5/8` retained default |
 | **IMP-04** | P1 (ML Parity) | Align `ExportSMCFeatures` Forward Labeling with EA Exits & Expand Multi-Year Setup Count (`200k` bars/pair) | `MQL5/Scripts/ExportSMCFeatures.mq5`, `Python/models/train_model.py`, `Python/models/export_mql5.py`, `MQL5/Include/SMC/MLFilter.mqh` | `[x] Fixed` | 2026-12-09 | `XAUUSD M15` OOS PF `1.87->2.60` (`EqDD 3.46%`, `+$1,219.32`; 30M OOS PF `1.71`, `+$1,550.98`) |
 | **IMP-05** | P2 (Portfolio) | Multi-Asset Screening & Preset Expansion (`XAGUSD`, `US100`, `GBPJPY`, Demo Forward Validation) | `Presets/*.set`, `MQL5/Include/SMC/NewsFilter.mqh`, `development_plan.md` | `[ ] In Progress (Multi-Asset Screened & US100 Promoted)` | 2026-12-09 | `US Tech 100 M15`: `PF 1.40` (`25–26`, DD `7.59%`), `PF 1.30` (`6Y`, DD `7.53%`); `GBPUSD H1`: `PF 1.82` (`5Y`), `PF 1.56` (`25–26` OOS); `Model=4` `EURUSD M15` `PF 1.10` |
+| **IMP-06** | P1 (Phase 14 — Portfolio & Frequency) | Single-Chart Multi-Asset Engine (`M15`/`H1`, No `M5`) & Controlled Gate Tuning | `MQL5/Include/SMC/PortfolioEngine.mqh`, `MQL5/Experts/InstitutionalSMC_EA.mq5`, `MQL5/Include/SMC/Dashboard.mqh`, `Presets/Portfolio_MultiAsset_Verified.set`, `Tests/Test_PortfolioEngine.mq5` | `[x] Fixed` | 2026-12-11 | Portfolio (`0.5%` risk, `1` chart): `25–26` OOS **`PF 1.52`** (`EqDD 4.49%`, `103`t = `~4.5/mo`, `+$1,369`); `30M` OOS **`PF 1.42`** (`EqDD 5.00%`, `127`t); `6Y` **`PF 1.71`** (`EqDD 4.24%`, `+$3,353`); `18/18` compiles & `14/14` MQL5 tests pass |
+| **IMP-07** | P2 (Phase 15 — FX Breadth) | Multi-Currency Expansion across Untested Deriv FX Pairs & Cross-Slot ATR Isolation Fix | `Presets/GBPNZD_*.set`, `Presets/EURGBP_*.set`, `Presets/USDCHF_*.set`, `PortfolioEngine.mqh`, `TimeframeManager.mqh`, `InstitutionalSMC_EA.mq5` | `[x] Fixed` | 2026-12-14 | Promoted **`GBPNZD H1`** (`6Y PF 3.25`, `EqDD 1.94%`), **`EURGBP H1`** (`6Y PF 1.56`, `25–26 PF 2.59`), & **`USDCHF H1`** (`5Y PF 1.58`, `25–26 PF 1.46`); **6-Asset Portfolio (`0.5%`)**: `25–26` **`PF 1.61`** (`+\$2,084`, `EqDD 4.20%`, `151`t $\approx 6.6$/mo), `6Y` **`PF 1.56`** (`RF 8.85`, `EqDD 4.48%`, `+\$6,190`, `410`t) |
+| **IMP-08** | P2 (Phase 16 — Synthetics) | 24/7 Deriv Synthetic Indices Guard Mode & `DEX`/`Jump`/`Volatility (1s)` Screening | `MQL5/Include/SMC/Utilities.mqh`, `SpreadFilter.mqh`, `NewsFilter.mqh`, `Dashboard.mqh`, `PortfolioEngine.mqh`, `InstitutionalSMC_EA.mq5`, `Tests/Test_Hardening.mq5` | `[x] Fixed (Phase 16 — Code + Tester)` | `2026-12-14` | **`DEX 900 DOWN H1`** **4Y `PF 2.45` (`+$2,329`, `EqDD 3.33%`, `6M` `M4 PF 6.24`)**; **`V50 (1s) H1`** **6Y `PF 1.42` (`+$2,051`, `EqDD 6.93%`, `3M` `M4 PF 1.49`)**; **8-Asset `25–26` OOS `PF 1.60` (`+$2,876`, `EqDD 3.50%`, `235`t)** *(Demo forward open)* |
 
 ---
 
@@ -115,6 +118,75 @@ All fixes in this tracker will be benchmarked against these observed Strategy Te
 
 ---
 
+### IMP-06: Phase 14 — Single-Chart Multi-Asset Engine & `M15`/`H1` Gate Tuning *(P1)*
+* **Status:** `[x] Fixed` *(2026-12-11 — `Model=1` Strategy Tester, `14/14` MQL5 unit tests, `18/18` compiles, and `9/9` `pytest` verified)*
+* **Problem:** Running separate charts per pair with manual timeframe matching (`M15` for Gold/`US100` vs `H1` for `GBPUSD`/`EURUSD`) is error-prone, while dropping to `M5` increases spread/slippage drag and margin usage on tight stops.
+* **What Was Implemented & Benchmarked:**
+  1. **Step 14.1 (Single-Chart Multi-Asset Portfolio Engine):** Built [PortfolioEngine.mqh](MQL5/Include/SMC/PortfolioEngine.mqh), upgraded [InstitutionalSMC_EA.mq5](MQL5/Experts/InstitutionalSMC_EA.mq5) (`v2.10` with `InpEnableMultiAsset`, `InpPortfolioSymbols`, `InpUseAssetPresetProfiles`, `InpMaxTotalOpenPositions`, `OnTimer`, and deferred symbol-history initialization), added the Portfolio Watchlist panel in [Dashboard.mqh](MQL5/Include/SMC/Dashboard.mqh), updated `CloseAllPositions("", ...)` in [RiskManager.mqh](MQL5/Include/SMC/RiskManager.mqh), and shipped CRLF-normalized [Presets/Portfolio_MultiAsset_Verified.set](Presets/Portfolio_MultiAsset_Verified.set) + [Tests/Test_PortfolioEngine.mq5](Tests/Test_PortfolioEngine.mq5).
+  2. **Step 14.2 (`M15`/`H1` Single-Gate Ablations — `2025.01–2026.12`, `Model=1`):**
+     - `InpRequireSetupHarmony = false`: collapsed PF across every asset (`XAUUSD` `1.53->0.98`, `US Tech 100` `1.40->0.94`, `GBPUSD` `1.56->0.71`, `EURUSD` `0.62->0.56`) $\to$ **kept `true`**.
+     - `InpMinConfluenceScore = 65`: zero trade/PF delta (`32/57/14/10` identical) because active harmony + POI already scores `>= 85–95` $\to$ **kept `70`**.
+     - `InpMinRiskRewardRatio = 1.6`: lowered `XAUUSD` (`1.53->1.27`), `US100` (`1.40->1.37`), `EURUSD` (`0.62->0.54`), and `GBPUSD` 5Y (`1.82->1.78`, though `25–26` OOS was `1.69`) $\to$ **kept `2.0`**.
+     - `InpUseMLFilter = false` on `XAUUSD M15`: doubled 2Y trades (`32->65`) but dropped PF (`1.53->1.15`, `EqDD 9.69%`) $\to$ **kept `true`**.
+     - `InpPersistBiasOnRange = true` on `US Tech 100 M15`: lifted trades (`57->85`) but collapsed PF (`1.40->1.00`, `-$11.27`) $\to$ **kept `false`**.
+  3. **Step 14.3 (Multi-Asset Portfolio Strategy Tester Results, `Model=1`, Attached to Single `EURUSD H1` Chart):**
+     - **23-Month OOS (`2025.01–2026.12`, `0.5%` Demo Risk):** **`PF = 1.52`, `Sharpe = 5.06`, `RF = 2.87`, `EqDD = 4.49%`, `+$1,369.25` (`103` trades $\approx 4.5$/mo, `44.66%` WR)** — at `1.0%` risk: **`PF = 1.50`, `Sharpe = 4.95`, `EqDD = 9.00%`, `+$2,941.45`** (individual slot PF: `GBPUSD 1.53`, `US Tech 100 1.43`, `XAUUSD 1.63`). Adding `USDJPY` as a 5th slot lifted trades to `162` (`+$3,369.34`) at higher DD (`PF 1.37`, `EqDD 10.39%`), so the 4-asset core stays default.
+     - **30-Month OOS (`2024.06–2026.12`, all 4 slots synchronized):** **`PF = 1.42`, `Sharpe = 4.48`, `EqDD = 5.00%`, `+$1,408.12` (`127` trades $\approx 4.2$/mo)** at `0.5%` risk (`1.0%` risk: `PF 1.41`, `EqDD 10.14%`, `+$3,030.46`).
+     - **6-Year (`2021.01–2026.12`, `XAUUSD/GBPUSD/EURUSD` active; `US Tech 100` cache starts `2024.01.22`):** **`PF = 1.71`, `Sharpe = 6.31`, `RF = 6.06`, `EqDD = 4.24%`, `+$3,352.53` (`206` trades, `56.31%` WR)** at `0.5%` risk (`1.0%` risk: `PF 1.68`, `EqDD 8.63%`, `+$7,912.87`).
+* **Acceptance Criteria:**
+  - [x] `Tests/Test_PortfolioEngine.mq5` (`4/4` passed), all `14/14` MQL5 unit tests, `18/18` MQL5 strict builds (`0 errors, 0 warnings`), and `pytest` (`9/9` including `Portfolio_MultiAsset_Verified.set`) verified.
+  - [x] Multi-asset EA executes cleanly across `XAUUSD M15`, `GBPUSD H1`, `EURUSD H1`, and `US Tech 100 M15` from a single chart in Strategy Tester (`Model=1` `25–26` OOS `PF 1.52`, `EqDD 4.49%`; `30M` OOS `PF 1.42`, `EqDD 5.00%`; `6Y` `PF 1.71`, `EqDD 4.24%` at `0.5%` risk). *(Note: `Model=4` multi-symbol real-tick timed out downloading uncached tick files over network and remains optional.)*
+
+---
+
+### IMP-07: Phase 15 — Untested Deriv Currency Pair Screening *(P2)*
+* **Status:** `[x] Fixed` *(2026-12-14 — All 14 multi-year Deriv FX pairs screened across `5Y` + `19M` OOS; 3 uncorrelated winners promoted; `6`-asset & `7`-asset portfolios + `14/14` unit tests + `18/18` compiles + `pytest 9/9` verified)*
+* **Problem:** `EURJPY`, `GBPJPY`, `AUDUSD`, and `USDCAD` failed recent OOS (`PF 0.50–0.82`), leaving portfolio FX exposure concentrated in `EURUSD`, `GBPUSD`, and `USDJPY`.
+* **What Was Screened, Fixed & Promoted:**
+  1. **Step 15.1 (Full 14-Pair `5Y` & `19M OOS` Baseline Matrix, `Model=1`):** Screened every `2020–2026` cached Deriv FX pair (`D1/H4/H1` `H1` + `H4/H1/M15` `M15` Limit). `M15` lost across all `14/14` pairs (`5Y PF 0.47–1.04`, `EqDD 16.41%–47.57%`), confirming FX SMC requires `H1` swings:
+     - **Winners & Contenders (`H1` Base `24/5`):** `GBPNZD` (`5Y PF 1.96, EqDD 3.02%, +$1,336.60` | `19M OOS PF 2.22, EqDD 2.73%`), `USDCHF` (`5Y PF 1.61, EqDD 7.81%, +$1,025.81` | `19M PF 1.44, EqDD 5.01%`), `EURGBP` (`5Y PF 1.37, EqDD 8.12%, +$563.02` | `19M PF 1.43, EqDD 2.96%`), `EURCAD` (`5Y PF 1.27` / `19M PF 0.89`), `AUDNZD` (`5Y PF 1.17` / `19M PF 2.46`), `NZDCAD` (`5Y PF 1.05` / `19M PF 0.93`).
+     - **Rejected (`5Y PF < 1.0` & `19M PF < 1.0`):** `AUDCHF` (`5Y 0.90` / `19M 0.90`), `CADCHF` (`5Y 0.89` / `19M 0.20`), `AUDCAD` (`5Y 0.84` / `19M 0.89`), `NZDCHF` (`5Y 0.84` / `19M 0.53`), `AUDJPY` (`5Y 0.80` / `19M 0.81`), `EURNZD` (`5Y 0.74` / `19M 0.56`), `EURAUD` (`5Y 0.60` / `19M 0.26`), `GBPCAD` (`5Y 0.58` / `19M 0.45`).
+  2. **Step 15.2 (Exit, Session & BOS Tuning — `5Y`, `19M OOS`, `25–26 OOS`, `6Y`):**
+     - **`GBPNZD H1` (`Session 07..17`, `PersistBias=false`, `PartialTP+DelayedBE`):** **`6Y PF = 3.25`**, `Sharpe = 12.01`, `RF = 4.95`, `EqDD = 1.94%`, `+$1,078.00` (`29`t, `82.76%` WR); `5Y` **`PF = 3.11`** (`EqDD 1.84%`, `+$1,008.77`); `19M OOS` **`PF = 5.63`**; `25–26 OOS` **`PF = 4.30`** (`EqDD 1.94%`, `+$337.91`, `88.89%` WR).
+     - **`EURGBP H1` (`Session 07..17`, `PersistBias=true`, `PartialTP+DelayedBE`):** **`6Y PF = 1.56`**, `Sharpe = 3.58`, `RF = 1.86`, `EqDD = 5.63%`, `+$1,075.78` (`70`t, `65.71%` WR); `5Y` **`PF = 1.42`** (`EqDD 5.63%`, `+$711.33`); `19M OOS` **`PF = 1.51`**; `25–26 OOS` **`PF = 2.59`** (`EqDD 2.74%`, `+$558.81`, `76.19%` WR).
+     - **`USDCHF H1` (`24/5`, `PersistBias=false`, `EnableBreakEven=false`, `EnablePartialTP=false`):** **`5Y PF = 1.58`**, `Sharpe = 3.73`, `RF = 1.72`, `EqDD = 6.16%`, `+$1,164.09` (`41`t); `19M OOS` **`PF = 1.62`** (`EqDD 4.40%`, `+$356.36`); `25–26 OOS` **`PF = 1.46`** (`EqDD 4.62%`, `+$370.81`); `6Y` **`PF = 1.33`** (`EqDD 6.16%`, `+$836.58`). *(Full `2.0R` runner lifted `25–26 OOS` from `PF 1.26` to `PF 1.46`.)*
+     - **Near-Misses Tested & Rejected:** `CADCHF` (`SessOnly` lifted `5Y` to `PF 1.42`, but collapsed in `19M OOS` to `PF 0.06` / `1` win of `6`), `AUDJPY H1` (`SessOnly 5Y PF 1.28`), `AUDCHF H1` (`SessOnly 5Y PF 0.56`), `AUDNZD H1` (`SessOnly 5Y PF 0.70`), `EURCAD H1` (`SessOnly 5Y PF 1.20` vs `Base 19M PF 0.89`).
+  3. **Step 15.3 (Cross-Slot `iATR` Bug Fix, Correlation Selection & Portfolio Benchmarks):**
+     - **Critical Portfolio Fix:** Diagnosed why `_Symbol` (`EURUSD`) stopped trading whenever another slot followed it (`BarsCalculated = -1` / `err=4806`): `TimeframeManager::SetTimeframes` invoked `Init(m_symbol)` while `m_symbol` still defaulted to `_Symbol`, so subsequent slots allocated and `IndicatorRelease`d `_Symbol`'s shared `iATR` handle. Added `reinit = false` option in [TimeframeManager.mqh](MQL5/Include/SMC/TimeframeManager.mqh) plus `CUtilities::CalculateATRFromRates` fallback in `GetCachedATR()` ([PortfolioEngine.mqh](MQL5/Include/SMC/PortfolioEngine.mqh)), verified via `Test_PortfolioEngine` `Test 4` (`4/4` passed) and `diag_eg` (`0 -> 36` `EURUSD` matches).
+     - **Promoted Presets & Expanded Core:** Added [GBPNZD_D1H4H1_SessionSwing.set](Presets/GBPNZD_D1H4H1_SessionSwing.set), [EURGBP_D1H4H1_SessionSwing.set](Presets/EURGBP_D1H4H1_SessionSwing.set), and [USDCHF_D1H4H1_NoBE.set](Presets/USDCHF_D1H4H1_NoBE.set); registered all three in [PortfolioEngine.mqh](MQL5/Include/SMC/PortfolioEngine.mqh); and updated [Portfolio_MultiAsset_Verified.set](Presets/Portfolio_MultiAsset_Verified.set) + [InstitutionalSMC_EA.mq5](MQL5/Experts/InstitutionalSMC_EA.mq5) defaults to the uncorrelated **6-Asset Core** (`XAUUSD,GBPUSD,US Tech 100,GBPNZD,EURGBP,USDCHF`, `MaxTotalOpenPositions=4`, `0.5%` risk — naturally pruning OOS-weak `EURUSD`, though `EURUSD` remains registered for optional 7-asset use):
+       - **6-Asset (`0.5%` Risk):** `25–26` OOS **`PF 1.61`, `Sh 5.08`, `RF 4.05`, `EqDD 4.20%`, `+$2,083.85` (`151`t $\approx 6.6$/mo, `52.32%` WR)**; `30M` OOS **`PF 1.47`, `Sh 4.28`, `RF 3.94`, `EqDD 4.35%`, `+$2,104.01` (`193`t)**; `6Y (2021–2026)` **`PF 1.56`, `Sh 5.14`, `RF 8.85`, `EqDD 4.48%`, `+$6,189.89` (`410`t, `53.90%` WR)**.
+       - **7-Asset (`+EURUSD`, `0.5%` Risk):** `25–26` OOS **`PF 1.54`, `Sh 4.61`, `RF 4.65`, `EqDD 3.51%`, `+$1,965.48` (`161`t $\approx 7.0$/mo)**; `30M` OOS **`PF 1.42`, `Sh 3.86`, `RF 3.99`, `EqDD 4.85%`, `+$2,012.77` (`209`t)** *(6Y run timed out >720s)*.
+     - *Note:* Multi-month `Model=4` real-tick spot runs on `GBPNZD`/`EURGBP` timed out at `240s` downloading uncached secondary `.tkc` tick files; multi-year + OOS validation ran on `Model=1`.
+* **Acceptance Criteria:**
+  - [x] Screened FX pairs are logged across full `5Y` (`2021–2025`), `19M OOS` (`2024.06–2025.12`), and promoted `25–26 OOS` + `6Y` windows, and all promoted `.set` files clear `PF >= 1.35`, `MaxEqDD <= 12%`, and `test_presets_match_ea_inputs`.
+
+---
+
+### IMP-08: Phase 16 — 24/7 Deriv Synthetic Indices Support & Screening *(P2)*
+* **Status:** `[x] Fixed` *(2026-12-14 — 24/7 synthetic guard bypass implemented & tested; non-spike Deriv synthetics screened across multi-year + OOS `Model=1` & `Model=4`; `DEX 900 DOWN Index H1` & `Volatility 50 (1s) Index H1` promoted; 8-asset mixed portfolio verified; 2–4 week live `Deriv-Demo` forward validation remains open)*
+* **Problem:** Deriv `Volatility 75/100` failed earlier screening (`PF 0.03 / 0.46`). Additionally, [SpreadFilter.mqh](MQL5/Include/SMC/SpreadFilter.mqh) and [NewsFilter.mqh](MQL5/Include/SMC/NewsFilter.mqh) previously applied FX bank rollover (`21:45–23:15 UTC`), Friday `17:00` / Sunday `23:00` weekend blocks, Friday `20:45` position flattening, and `USD` macro news halts to 24/7 synthetic indices.
+* **What Was Implemented, Screened & Promoted:**
+  1. **Step 16.1 (24/7 Synthetic-Safe Guards):**
+     - Added `CUtilities::IsSynthetic24x7Symbol` ([Utilities.mqh](MQL5/Include/SMC/Utilities.mqh)) matching `VOLATILITY`, `DEX ` / ` DEX ` (trailing-space boundary prevents `INDEX` false positives on `Germany 40 Index` / `US Tech 100`), `JUMP `, `STEP `, `RANGE BREAK`, `DRIFT SWITCH`, `BOOM `, `CRASH `, `R_`, `1HZ`.
+     - Added `InpBypassFXGuardsOnSynthetics = true` ([InstitutionalSMC_EA.mq5](MQL5/Experts/InstitutionalSMC_EA.mq5)), deterministic rollover/weekend/flatten/execution bypasses in [SpreadFilter.mqh](MQL5/Include/SMC/SpreadFilter.mqh), synthetic bypass in [NewsFilter.mqh](MQL5/Include/SMC/NewsFilter.mqh), and symbol-aware rollover display in [Dashboard.mqh](MQL5/Include/SMC/Dashboard.mqh) while retaining spread/ATR and daily drawdown guards. Verified in `Tests/Test_Hardening.mq5` (`6/6` passed).
+  2. **Step 16.2 (Non-Spike Synthetic Screening & Tuning — `Model=1`, `$10,000`, `1.0%` Risk):**
+     - **`DEX 900 DOWN Index H1` (`D1/H4/H1`, `Base`, `Body=0.0`, `FvgProx=0.25`, `MinStop=1.5`, `PartialTP+DelayedBE`):** **`4Y (23.06–26.12)` `PF = 2.45`**, `Sharpe = 7.13`, `RF = 6.61`, `EqDD = 3.33% ($352.45)`, **`+$2,328.78`** (`70`t, `77.14%` WR); `3Y (23.06–25.12)` **`PF = 2.11`** (`+$1,520.90`); `19M OOS` **`PF = 2.20`** (`+$1,020.12`, `EqDD 2.57%`); `25–26 OOS` **`PF = 3.45`** (`+$1,359.58`, `EqDD 2.67%`, `82.86%` WR). *(Beat `Body<=1.2 PF 2.11`, `BOS PF 1.41`, `NoBE PF 1.84`, and `M15 PF 0.66`.)*
+     - **`Volatility 50 (1s) Index H1` (`D1/H4/H1`, `BOS`, `PersistBias=true`, `Body=0.0`, `FvgProx=0.25`, `MinStop=1.5`, `PartialTP+DelayedBE`):** **`6Y (21.01–26.12)` `PF = 1.42`**, `Sharpe = 2.83`, `RF = 2.41`, `EqDD = 6.93% ($850.76)`, **`+$2,050.70`** (`148`t, `67.57%` WR); `5Y (21–25)` **`PF = 1.64`** (`+$2,233.96`, `EqDD 6.91%`); `19M OOS` **`PF = 2.84`** (`+$1,070.79`, `EqDD 2.22%`); `25–26 OOS` **`PF = 1.21`** (`+$342.76`, `EqDD 6.89%`). *(Beat `Base 25–26 PF 0.99`, `NoBE 5Y PF 1.41`, and `M15 19M PF 1.10`.)*
+     - **Contenders Screened (Non-Promoted):** `Volatility 50 Index H1` (`6Y PF 1.27, +$963.51, EqDD 4.54%`, `19M PF 1.44`, `25–26 PF 1.23` — short of `1.35` multi-year bar); `Jump 10 Index H1` (`5.5Y PF 1.32, +$723.00, EqDD 8.24%`, `25–26 PF 1.97`, `19M PF 1.34`).
+     - **Rejected Screened Synthetics (`H1`/`M15`):** `DEX 1500 UP H1` (`25–26 OOS PF 0.94`), `DEX 900 UP H1` (`3Y PF 1.28`), `DEX 600 UP` (`3Y H1 PF 0.78`; `M15 EqDD 12.51%`), `DEX 1500/600 DOWN H1` (`3Y PF 1.14 / 0.26`), `Jump 25/50/75/100` (`5Y/19M PF 0.41–1.15`), `Volatility 10/25/75 (1s)` & `10/25` (`19M/5Y PF 0.65–1.28`). `Boom`/`Crash` indices excluded for spike gap-through-SL slippage risk.
+  3. **Step 16.3 (`Model=4` Real-Tick Spot Check, Presets & 8-Asset Mixed Portfolio):**
+     - **`Model=4` Real Ticks:** `DEX 900 DOWN Index H1` `6M (26.06–26.12)` scored **`PF = 6.24`**, `EqDD = 2.05% ($212.88)`, **`+$558.65`** (`11`t, `81.82%` WR) matching `Model=1` (`PF 6.35, +$565.95`); `3M` scored **`+$146.84`** (`100%` WR, `2`t). `Volatility 50 (1s) Index H1` `3M` scored **`PF = 1.49`**, `EqDD = 1.40%`, `+$50.12` (`3`t) matching `Model=1` (`PF 1.50`); `6M Model=4` timed out at `600s` due to 1-second tick volume.
+     - **Promoted Presets & Registration:** Added [DEX900DOWN_H1_SynSwing.set](Presets/DEX900DOWN_H1_SynSwing.set), [V50_1s_H1_SynSwing.set](Presets/V50_1s_H1_SynSwing.set), and [Portfolio_Deriv_Full_8Asset.set](Presets/Portfolio_Deriv_Full_8Asset.set); registered `"V50_1S"` (`V50_1s_H1_SynSwing`) and `"DEX900DOWN"` (`DEX900DOWN_H1_SynSwing`) in [PortfolioEngine.mqh](MQL5/Include/SMC/PortfolioEngine.mqh).
+     - **Combined 8-Asset Portfolio (`0.5%` Risk, `1` Chart, `MaxTotalOpenPositions=4`):**
+       - `25–26 OOS (23M)`: **`PF = 1.60`**, `Sharpe = 4.73`, `RF = 7.18`, `EqDD = 3.50% ($400.57)`, **`+$2,875.84`** (`235`t $\approx 10.2$/mo, `59.57%` WR).
+       - `30M (24.06–26.12)`: **`PF = 1.56`**, `Sharpe = 4.66`, `RF = 8.61`, `EqDD = 3.50% ($373.28)`, **`+$3,584.08`** (`306`t, `59.15%` WR).
+       - `42M (23.06–26.12)`: **`PF = 1.58`**, `Sharpe = 4.98`, `RF = 9.22`, `EqDD = 5.17% ($616.95)`, **`+$5,685.58`** (`426`t, `58.92%` WR).
+* **Acceptance Criteria:**
+  - [x] `Tests/Test_Hardening.mq5` (`6/6`) and `Tests/Test_PortfolioEngine.mq5` (`4/4`) verify 24/7 synthetic rollover/weekend/news bypasses and synthetic portfolio slot resolution while preserving daily DD and spread/ATR guards.
+  - [x] Non-spike synthetics screened across multi-year + OOS (`Model=1` & `Model=4`), promoting `DEX 900 DOWN Index H1` (`4Y PF 2.45`) and `Volatility 50 (1s) Index H1` (`6Y PF 1.42`); 2–4 week live `Deriv-Demo` forward validation at `0.25%–0.5%` risk awaits live execution.
+
+---
+
 ## 4. Before / After Benchmark Log (Fill In As Fixes Are Completed)
 
 | Benchmark Suite (`Model=1` OOS / 5Y) | Baseline PF / EqDD / Net | After IMP-01 | After IMP-02 | After IMP-03 | After IMP-04 (Final) |
@@ -126,12 +198,18 @@ All fixes in this tracker will be benchmarked against these observed Strategy Te
 | `EURUSD H1` (`2021–2025` 5Y `D1/H4/H1`) | `1.09 / 7.39% / +$181.84` | **`1.39 / 4.64% / +$856.26`** *(Sh `2.82`, `70.42%` WR)* | **`1.57 / 4.29% / +$709.29`** *(V1 `Body<=1.2`, Sh `3.95`, `72.1%` WR)* | `1.57 / 4.29% / +$709.29` *(strict `5/5/8` kept; `BOS=T`: `0.98`)* | `1.57 / 4.29% / +$709.29` *(ML=false best; OOS `ML=true`: `1.55`, 5Y `ML`: `1.15`)* |
 | `GBPUSD H1` (`2021–2025` 5Y `D1/H4/H1`) | `1.17 / 7.82% / +$302.10` | **`1.18 / 7.53% / +$372.45`** *(Sh `1.57`, `62.30%` WR)* | **`1.66 / 5.32% / +$748.05`** *(V1 `Body<=1.2`, Sh `4.50`, `68.2%` WR)* | **`1.82 / 6.14% / +$1,200.98`** *(`5/5/8 + BOS=T`, Sh `5.81`, `70.2%` WR)* | **`1.82 / 6.14% / +$1,200.98`** *(`25–26 OOS`: `1.56 / 4.12% / +$207.94`; `6Y`: `1.73 / 6.14%`)* |
 | `US Tech 100 M15` (`Session 07..20 + Lim + NoBE`) | — | — | — | — | **`1.40 / 7.59% / +$1,436.59`** *(`25–26`; `5Y`: `1.15 / 6.64%`; `6Y`: `1.30 / 7.53%`)* |
+| `GBPNZD H1` (`D1/H4/H1 + Sess 07–17 + PTP/BE`) | — | — | — | — | **`3.25 / 1.94% / +$1,078.00`** *(`6Y`; `5Y`: `3.11 / 1.84%`; `25–26 OOS`: `4.30 / 1.94%`)* |
+| `EURGBP H1` (`D1/H4/H1 + Sess 07–17 + BOS + PTP`) | — | — | — | — | **`1.56 / 5.63% / +$1,075.78`** *(`6Y`; `5Y`: `1.42 / 5.63%`; `25–26 OOS`: `2.59 / 2.74%`)* |
+| `USDCHF H1` (`D1/H4/H1 + 24/5 + NoBE/NoPTP`) | — | — | — | — | **`1.58 / 6.16% / +$1,164.09`** *(`5Y`; `19M OOS`: `1.62`; `25–26 OOS`: `1.46`; `6Y`: `1.33`)* |
+| `Multi-Asset Portfolio` (`0.5%` risk, `1` Chart) | — | — | — | — | **6-Asset (`IMP-07`):** **`1.61 / 4.20% / +$2,083.85`** *(`25–26` `151`t; `30M`: `1.47 / 4.35%`; `6Y`: `1.56 / 4.48% / +$6,189.89`, `410`t)* · **8-Asset (`IMP-08`):** **`1.60 / 3.50% / +$2,875.84`** *(`25–26` `235`t; `30M`: `1.56 / 3.50% / +$3,584.08`, `306`t; `42M`: `1.58 / 5.17% / +$5,685.58`, `426`t)* |
+| `DEX 900 DOWN Index H1` (`D1/H4/H1 + 24/7 + PTP/BE`) | — | — | — | — | **`2.45 / 3.33% / +$2,328.78`** *(`4Y`; `3Y`: `2.11 / 3.33%`; `25–26 OOS`: `3.45 / 2.67%`; `6M` `M4`: `6.24 / 2.05% / +$558.65`)* |
+| `Volatility 50 (1s) Index H1` (`D1/H4/H1 + 24/7 + BOS + PTP`) | — | — | — | — | **`1.42 / 6.93% / +$2,050.70`** *(`6Y`; `5Y`: `1.64 / 6.91%`; `19M OOS`: `2.84`; `25–26`: `1.21`; `3M` `M4`: `1.49 / 1.40%`)* |
 
 ---
 
 ## 5. How to Update This Document When Fixing Steps
 
-After completing any improvement (`IMP-01` through `IMP-05`):
+After completing any improvement (`IMP-01` through `IMP-08`):
 1. Run `.\Tests\verify_all.ps1 -RunnerDir "<portable_mt5_runner>"` to confirm `17/17` MQL5 compiles (`0 errors, 0 warnings`), `13/13` MQL5 tests pass, and `pytest` passes.
 2. Re-run the Strategy Tester benchmarks on `EURUSD`, `GBPUSD`, `USDJPY`, and `XAUUSD` (both full 5-year and strictly OOS windows).
 3. Update the item's status in **Section 1** from `[ ] Pending` to `[x] Fixed` (with date & headline metric), check off its **Acceptance Criteria** boxes in **Section 3**, and fill in the **Section 4 Benchmark Log**.

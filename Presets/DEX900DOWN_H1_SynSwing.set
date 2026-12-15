@@ -1,0 +1,33 @@
+; InstitutionalSMC_EA Preset: DEX 900 DOWN Index H1 Synthetic Swing (D1/H4/H1 + 24/7 Bypass + Tight FVG + Partial TP + Delayed BE)
+; Verified 4-Year (2023.06.01-2026.12.04, Model=1): PF 2.45, Sharpe 7.13, RF 6.61, EqDD 3.33%, +$2,328.78 (70 trades, 77.14% WR)
+; Verified 25-26 OOS (Model=1): PF 3.45, EqDD 2.67%, +$1,359.58 (35 trades) | 6M Model=4 Real Ticks: PF 6.24, EqDD 2.05%, +$558.65
+; Attach InstitutionalSMC_EA to DEX 900 DOWN Index H1 chart (recommended Demo risk: 0.25-0.5%).
+InpMacroTimeframe=16408
+InpSetupTimeframe=16388
+InpTriggerTimeframe=0
+InpTriggerSwingLeft=5
+InpTriggerSwingRight=5
+InpTriggerMinSwingBars=8
+InpPersistBiasOnRange=false
+InpRequireHTFPOI=true
+InpRequireSetupHarmony=true
+InpRequireFVGMitigation=true
+InpRequireSweepOrCHoCH=false
+InpRequireCandleConfirm=true
+InpFvgProximityAtr=0.25
+InpMinStopAtrMult=1.5
+InpMaxTriggerBodyAtr=0.0
+InpUseLimitEntry=false
+InpUseMLFilter=false
+InpMLMinProbability=0.0
+InpBypassFXGuardsOnSynthetics=true
+InpUseSessionFilter=false
+InpEnableBreakEven=true
+InpBreakEvenTriggerR=1.5
+InpBreakEvenLockR=0.15
+InpEnablePartialTP=true
+InpPartialTriggerR=1.1
+InpPartialFraction=0.50
+InpEnableTrailingStop=false
+InpRiskPercent=0.5
+InpMinRiskRewardRatio=2.0

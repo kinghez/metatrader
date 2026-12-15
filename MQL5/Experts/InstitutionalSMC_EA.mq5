@@ -5,8 +5,8 @@
 //+------------------------------------------------------------------+
 #property copyright   "Copyright 2026, InstitutionalSMC"
 #property link        "https://github.com/institutional-smc"
-#property version     "2.00"
-#property description "Institutional Market Structure Framework (IMSF) - Autonomous Production EA"
+#property version     "2.10"
+#property description "Institutional Market Structure Framework (IMSF) - Autonomous Single & Multi-Asset EA"
 #property strict
 
 #include <Trade\Trade.mqh>
@@ -18,6 +18,7 @@
 #include <SMC/MarketData.mqh>
 #include <SMC/TimeframeManager.mqh>
 #include <SMC/SignalGenerator.mqh>
+#include <SMC/PortfolioEngine.mqh>
 #include <SMC/MLFilter.mqh>
 #include <SMC/RiskManager.mqh>
 #include <SMC/SpreadFilter.mqh>
@@ -65,9 +66,10 @@ input int             InpRolloverStartMin    = 45;              // Rollover Star
 input int             InpRolloverUtcEndHour  = 23;              // UTC Rollover End Hour (when UseGmtRollover)
 input int             InpRolloverEndMin      = 15;              // Rollover End Minute
 input double          InpMaxSpreadAtrRatio   = 0.25;            // Adaptive Max Spread vs ATR (supports Gold/Synthetics)
-input bool            InpFlattenBeforeWeekend= true;            // Close Open Trades Before Weekend Gap (Fri 20:45)
-input int             InpFridayCloseHour     = 17;              // Friday No-New-Entry Hour (UTC)
-input bool            InpUseSessionFilter    = false;           // Restrict Entries to Active Session Hours
+input bool            InpFlattenBeforeWeekend     = true;            // Close Open Trades Before Weekend Gap (Fri 20:45)
+input int             InpFridayCloseHour          = 17;              // Friday No-New-Entry Hour (UTC)
+input bool            InpBypassFXGuardsOnSynthetics = true;          // Bypass FX Rollover/Weekend/News on 24/7 Synthetics
+input bool            InpUseSessionFilter         = false;           // Restrict Entries to Active Session Hours
 input int             InpSessionStartHour    = 7;               // Session Window Start Hour
 input int             InpSessionEndHour      = 17;              // Session Window End Hour (Exclusive)
 input bool            InpEnableBreakEven     = true;            // Move Stop Loss to Break-Even
@@ -80,10 +82,14 @@ input double          InpPartialFraction     = 0.50;            // Fraction Clos
 input bool            InpEnableTrailingStop  = false;           // Enable ATR Trailing Stop (after >= 1.5R)
 input double          InpTrailingStopAtrMult = 1.5;             // Trailing Stop Buffer (ATR Multiple)
 
+input group "=== 8. Single-Chart Multi-Asset Portfolio ==="
+input bool            InpEnableMultiAsset       = false;                                            // Enable Single-Chart Multi-Asset Portfolio
+input string          InpPortfolioSymbols       = "XAUUSD,GBPUSD,US Tech 100,GBPNZD,EURGBP,USDCHF"; // Portfolio Symbols (optional :M15 / :H1)
+input bool            InpUseAssetPresetProfiles = true;                                             // Auto-Apply Verified Per-Asset TF & Exit Profiles
+input int             InpMaxTotalOpenPositions  = 4;                                                // Max Portfolio Open Trades (<=0 unlimited)
+
 //--- Global Engine Instances
 CTrade            g_trade;
-CTimeframeManager g_mtfManager;
-CSignalGenerator  g_signalGenerator;
 CMLFilter         g_mlFilter;
 CRiskManager      g_riskManager;
 CSpreadFilter     g_spreadFilter;
@@ -92,70 +98,44 @@ CAlertManager     g_alertManager;
 CObjectManager    g_objectManager;
 CDashboard        g_dashboard;
 
-//--- Runtime & Persistence State
-int               g_atrHandle            = INVALID_HANDLE;
-datetime          g_lastBarTime          = 0;
-datetime          g_lastTradedSignalTime = 0;
-datetime          g_lastTradedBarTime    = 0;
+//--- Slot Workers & Runtime State
+CPortfolioSlot*   g_slots[];
+int               g_primaryVisualSlotIdx = -1;
 bool              g_visualsActive        = false;
-bool              g_initialSyncReady     = false;
-bool              g_alertsPrimed         = false;
-ulong             g_lastSyncRetryMs      = 0;
-int               g_syncRetryCount       = 0;
 
-string LastSignalVarName()
+void ReleaseAllSlots()
 {
-   return StringFormat("IMSF_LASTSIG_%s_%I64u", _Symbol, InpMagicNumber);
-}
-
-void PersistLastTradedTimes()
-{
-   GlobalVariableSet(LastSignalVarName(), (double)g_lastTradedSignalTime);
-}
-
-void RestorePersistentState()
-{
-   g_riskManager.InitPersistence(InpMagicNumber);
-
-   string sigVar = LastSignalVarName();
-   if(GlobalVariableCheck(sigVar))
-      g_lastTradedSignalTime = (datetime)GlobalVariableGet(sigVar);
-}
-
-double GetCachedATR()
-{
-   if(g_atrHandle == INVALID_HANDLE || BarsCalculated(g_atrHandle) <= 1)
-      return 0.0;
-
-   double buf[];
-   ArraySetAsSeries(buf, true);
-   if(CopyBuffer(g_atrHandle, 0, 1, 1, buf) > 0)
+   int n = ArraySize(g_slots);
+   for(int i = 0; i < n; i++)
    {
-      if(buf[0] > 0.0 && buf[0] != EMPTY_VALUE && MathIsValidNumber(buf[0]))
-         return buf[0];
+      if(CheckPointer(g_slots[i]) == POINTER_DYNAMIC)
+         delete g_slots[i];
+      g_slots[i] = NULL;
    }
-   return 0.0;
+   ArrayResize(g_slots, 0);
+   g_primaryVisualSlotIdx = -1;
 }
 
-int CountOpenPositions()
+int CountOpenPositions(const string symbol = "")
 {
    int count = 0;
    for(int i = PositionsTotal() - 1; i >= 0; i--)
    {
-      if(PositionGetSymbol(i) == _Symbol && PositionGetInteger(POSITION_MAGIC) == (long)InpMagicNumber)
+      string posSym = PositionGetSymbol(i);
+      if((symbol == "" || posSym == symbol) && PositionGetInteger(POSITION_MAGIC) == (long)InpMagicNumber)
          count++;
    }
    return count;
 }
 
-int CountPendingOrders()
+int CountPendingOrders(const string symbol = "")
 {
    int count = 0;
    for(int i = OrdersTotal() - 1; i >= 0; i--)
    {
       ulong ticket = OrderGetTicket(i);
       if(ticket > 0 &&
-         OrderGetString(ORDER_SYMBOL) == _Symbol &&
+         (symbol == "" || OrderGetString(ORDER_SYMBOL) == symbol) &&
          OrderGetInteger(ORDER_MAGIC) == (long)InpMagicNumber)
       {
          count++;
@@ -164,33 +144,358 @@ int CountPendingOrders()
    return count;
 }
 
-void RenderEAVisuals(CMarketData &triggerData)
+bool SlotPairExists(const string sym, const ENUM_TIMEFRAMES trigTF)
+{
+   int n = ArraySize(g_slots);
+   for(int i = 0; i < n; i++)
+   {
+      if(g_slots[i] != NULL &&
+         g_slots[i].config.symbol == sym &&
+         g_slots[i].config.triggerTF == trigTF)
+      {
+         return true;
+      }
+   }
+   return false;
+}
+
+void BuildGlobalSlotConfig(SPortfolioSlotConfig &cfg)
+{
+   cfg = SPortfolioSlotConfig();
+   cfg.macroTF              = InpMacroTimeframe;
+   cfg.setupTF              = InpSetupTimeframe;
+   cfg.triggerTF            = InpTriggerTimeframe;
+   cfg.triggerSwingLeft     = InpTriggerSwingLeft;
+   cfg.triggerSwingRight    = InpTriggerSwingRight;
+   cfg.triggerMinSwingBars  = InpTriggerMinSwingBars;
+   cfg.persistBiasOnRange   = InpPersistBiasOnRange;
+   cfg.minConfluenceScore   = InpMinConfluenceScore;
+   cfg.requireHTFPOI        = InpRequireHTFPOI;
+   cfg.requireSetupHarmony  = InpRequireSetupHarmony;
+   cfg.requireFVGMitigation = InpRequireFVGMitigation;
+   cfg.requireSweepOrCHoCH  = InpRequireSweepOrCHoCH;
+   cfg.requireCandleConfirm = InpRequireCandleConfirm;
+   cfg.maxTriggerBodyAtr    = InpMaxTriggerBodyAtr;
+   cfg.useLimitEntry        = InpUseLimitEntry;
+   cfg.limitExpiryBars      = InpLimitExpiryBars;
+   cfg.useMLFilter          = InpUseMLFilter;
+   cfg.mlMinProbability     = InpMLMinProbability;
+   cfg.fvgProximityAtr      = InpFvgProximityAtr;
+   cfg.minStopAtrMult       = InpMinStopAtrMult;
+   cfg.slAtrBuffer          = InpSlAtrBuffer;
+   cfg.useSessionFilter     = InpUseSessionFilter;
+   cfg.sessionStartHour     = InpSessionStartHour;
+   cfg.sessionEndHour       = InpSessionEndHour;
+   cfg.enableBreakEven      = InpEnableBreakEven;
+   cfg.breakEvenAtrMult     = InpBreakEvenAtrMult;
+   cfg.breakEvenTriggerR    = InpBreakEvenTriggerR;
+   cfg.breakEvenLockR       = InpBreakEvenLockR;
+   cfg.enablePartialTP      = InpEnablePartialTP;
+   cfg.partialTriggerR      = InpPartialTriggerR;
+   cfg.partialFraction      = InpPartialFraction;
+   cfg.enableTrailingStop   = InpEnableTrailingStop;
+   cfg.trailingStopAtrMult  = InpTrailingStopAtrMult;
+   cfg.riskPercent          = InpRiskPercent;
+   cfg.minRiskReward        = InpMinRiskRewardRatio;
+}
+
+void RenderSlotVisuals(const int slotIdx)
 {
    if(!g_visualsActive)
       return;
 
-   g_objectManager.ClearAnalysisObjects();
-   g_objectManager.RenderAllZones(triggerData);
-   g_objectManager.RenderAllOrderBlocks(triggerData);
-   g_objectManager.RenderAllFVGs(triggerData);
-   g_objectManager.RenderAllLiquidityPools(triggerData);
-   g_objectManager.RenderAllSweeps(triggerData);
-   g_objectManager.RenderAllSwings(triggerData);
+   if(slotIdx >= 0 && slotIdx < ArraySize(g_slots) && g_slots[slotIdx] != NULL && slotIdx == g_primaryVisualSlotIdx)
+   {
+      CPortfolioSlot* pSlot = g_slots[slotIdx];
+      CMarketData* triggerData = pSlot.mtf.GetTriggerData();
+      if(triggerData != NULL)
+      {
+         g_objectManager.ClearAnalysisObjects();
+         g_objectManager.RenderAllZones(*triggerData);
+         g_objectManager.RenderAllOrderBlocks(*triggerData);
+         g_objectManager.RenderAllFVGs(*triggerData);
+         g_objectManager.RenderAllLiquidityPools(*triggerData);
+         g_objectManager.RenderAllSweeps(*triggerData);
+         g_objectManager.RenderAllSwings(*triggerData);
 
-   if(InpShowDashboard)
-   {
-      g_dashboard.UpdateFromEngines(_Symbol, _Period, g_mtfManager, triggerData,
-                                    &g_riskManager, &g_spreadFilter, &g_newsFilter,
-                                    CountOpenPositions());
+         if(InpShowDashboard)
+         {
+            g_dashboard.UpdateFromEngines(pSlot.config.symbol, pSlot.config.triggerTF, pSlot.mtf, *triggerData,
+                                          &g_riskManager, &g_spreadFilter, &g_newsFilter,
+                                          CountOpenPositions(pSlot.config.symbol));
+         }
+         else
+         {
+            g_objectManager.DrawTrendBiasHUD(pSlot.mtf.GetConfluenceBias(),
+                                             pSlot.mtf.GetConfluenceSummary(),
+                                             triggerData.TotalSwings(),
+                                             triggerData.TotalZones(),
+                                             triggerData.TotalOrderBlocks(),
+                                             triggerData.TotalFVGs());
+         }
+      }
    }
-   else
+
+   if(InpEnableMultiAsset && InpShowDashboard)
    {
-      g_objectManager.DrawTrendBiasHUD(g_mtfManager.GetConfluenceBias(),
-                                       g_mtfManager.GetConfluenceSummary(),
-                                       triggerData.TotalSwings(),
-                                       triggerData.TotalZones(),
-                                       triggerData.TotalOrderBlocks(),
-                                       triggerData.TotalFVGs());
+      int n = ArraySize(g_slots);
+      if(n > 0)
+      {
+         string          syms[];
+         ENUM_TIMEFRAMES tfs[];
+         ENUM_TREND_BIAS biases[];
+         int             scores[];
+         int             openPos[];
+         bool            ready[];
+         bool            mlOn[];
+
+         ArrayResize(syms,    n);
+         ArrayResize(tfs,     n);
+         ArrayResize(biases,  n);
+         ArrayResize(scores,  n);
+         ArrayResize(openPos, n);
+         ArrayResize(ready,   n);
+         ArrayResize(mlOn,    n);
+
+         for(int i = 0; i < n; i++)
+         {
+            CPortfolioSlot* s = g_slots[i];
+            syms[i]    = s.config.symbol;
+            tfs[i]     = s.config.triggerTF;
+            biases[i]  = s.mtf.GetConfluenceBias();
+            scores[i]  = s.mtf.GetConfluenceScore();
+            openPos[i] = CountOpenPositions(s.config.symbol);
+            ready[i]   = s.initialSyncReady;
+            mlOn[i]    = s.config.useMLFilter;
+         }
+
+         bool hasMainDash = (g_primaryVisualSlotIdx >= 0);
+         g_dashboard.UpdatePortfolioWatchlist(syms, tfs, biases, scores, openPos, ready, mlOn,
+                                              CountOpenPositions(""), InpMaxTotalOpenPositions, hasMainDash);
+      }
+   }
+}
+
+void ProcessPortfolioCycle(const bool fromTimer)
+{
+   bool isTester = (MQLInfoInteger(MQL_TESTER) != 0);
+   if(!isTester && TerminalInfoInteger(TERMINAL_CONNECTED) == 0)
+      return; // Wait safely during temporary connection drops
+
+   int slotCount = ArraySize(g_slots);
+   for(int i = 0; i < slotCount; i++)
+   {
+      CPortfolioSlot* slot = g_slots[i];
+      if(slot == NULL)
+         continue;
+      if(!slot.EnsureInitialized())
+         continue;
+
+      double atr = slot.GetCachedATR();
+
+      // 1. Continuous Open-Trade Protection (Partial TP, Delayed BE, Trailing & Weekend Flatten)
+      if(CountOpenPositions(slot.config.symbol) > 0 && atr > 0.0)
+      {
+         if(InpFlattenBeforeWeekend && g_spreadFilter.IsWeekendFlattenWindow(slot.config.symbol))
+         {
+            g_riskManager.CloseAllPositions(slot.config.symbol, InpMagicNumber, g_trade);
+            continue;
+         }
+         if(slot.config.enableBreakEven || slot.config.enableTrailingStop || slot.config.enablePartialTP)
+         {
+            g_riskManager.ManageOpenPositions(slot.config.symbol, InpMagicNumber, g_trade, atr,
+                                              slot.config.breakEvenAtrMult, slot.config.trailingStopAtrMult,
+                                              slot.config.enableBreakEven, slot.config.enableTrailingStop,
+                                              slot.config.breakEvenTriggerR, slot.config.breakEvenLockR,
+                                              slot.config.enablePartialTP, slot.config.partialTriggerR,
+                                              slot.config.partialFraction);
+         }
+      }
+
+      // 2. Bar-Close & Async Catch-Up Synchronization Gate
+      bool isNewBar = CUtilities::IsNewBar(slot.config.symbol, slot.config.triggerTF, slot.lastBarTime);
+      bool shouldCatchUpSync = false;
+
+      if(!slot.initialSyncReady && !isNewBar)
+      {
+         if(isTester)
+         {
+            if(slot.mtf.GetTriggerData().TotalSwings() >= 2)
+               slot.initialSyncReady = true;
+         }
+         else
+         {
+            ulong nowMs = GetTickCount64();
+            if((nowMs - slot.lastSyncRetryMs) >= 1000)
+            {
+               if(slot.mtf.IsReady())
+               {
+                  shouldCatchUpSync = true;
+               }
+               else if(slot.syncRetryCount < 30)
+               {
+                  slot.mtf.RequestHistorySync();
+                  shouldCatchUpSync = true;
+               }
+            }
+         }
+      }
+
+      if(!isNewBar && !shouldCatchUpSync)
+         continue;
+
+      if(!isTester)
+         slot.lastSyncRetryMs = GetTickCount64();
+      if(!slot.initialSyncReady)
+         slot.syncRetryCount++;
+
+      // 3. Synchronize 3-Tier MTF Pipeline (250 bars balances full SMC context with tester throughput)
+      slot.mtf.SyncAllTiers(250);
+      if(slot.mtf.IsReady() || (isTester && slot.mtf.GetTriggerData().TotalSwings() >= 2))
+         slot.initialSyncReady = true;
+
+      CMarketData* triggerData = slot.mtf.GetTriggerData();
+      if(triggerData == NULL)
+         continue;
+
+      // 4. Update Visuals & Multi-Channel Alerts
+      if(i == g_primaryVisualSlotIdx || InpEnableMultiAsset)
+         RenderSlotVisuals(i);
+
+      if(!slot.alertsPrimed)
+      {
+         if(slot.initialSyncReady)
+         {
+            g_alertManager.EvaluateMTFEvents(slot.config.symbol, slot.mtf, true);
+            slot.alertsPrimed = true;
+         }
+      }
+      else if(isNewBar)
+      {
+         g_alertManager.EvaluateMTFEvents(slot.config.symbol, slot.mtf, false);
+      }
+
+      // Execute new trade evaluations strictly on confirmed closed bar when MTF is synchronized
+      if(!isNewBar || !slot.initialSyncReady)
+         continue;
+
+      // Refresh ATR in case bar just closed on first valid ATR bar
+      if(atr <= 0.0)
+         atr = slot.GetCachedATR();
+
+      // 5. Production Hardening Safeguards (Portfolio Daily Loss Circuit Breaker)
+      if(!g_riskManager.IsTradingPermitted(slot.config.symbol, InpMaxSpreadPips, InpMaxDailyDrawdownPct))
+      {
+         g_riskManager.CloseAllPositions("", InpMagicNumber, g_trade);
+         return;
+      }
+
+      // Spread, Rollover & Friday Close Protection
+      if(!g_spreadFilter.IsExecutionSafe(slot.config.symbol, atr, InpMaxSpreadAtrRatio))
+         continue;
+
+      // Per-Slot Active Trading Session Filter
+      if(slot.config.useSessionFilter)
+      {
+         MqlDateTime dtNow;
+         TimeToStruct(InpUseGmtRollover ? TimeGMT() : TimeCurrent(), dtNow);
+         bool inSession = (slot.config.sessionStartHour < slot.config.sessionEndHour)
+                          ? (dtNow.hour >= slot.config.sessionStartHour && dtNow.hour < slot.config.sessionEndHour)
+                          : (dtNow.hour >= slot.config.sessionStartHour || dtNow.hour < slot.config.sessionEndHour);
+         if(!inSession)
+            continue;
+      }
+
+      // Economic Calendar Blackout Guard
+      if(g_newsFilter.IsNewsBlackoutActive(slot.config.symbol))
+         continue;
+
+      // Terminal & EA Trading Permission Check
+      if(TerminalInfoInteger(TERMINAL_TRADE_ALLOWED) == 0 || MQLInfoInteger(MQL_TRADE_ALLOWED) == 0)
+         continue;
+
+      // Per-Symbol & Total Portfolio Position Cap Checks
+      if((CountOpenPositions(slot.config.symbol) + CountPendingOrders(slot.config.symbol)) >= InpMaxOpenPositions)
+         continue;
+      if(InpEnableMultiAsset && InpMaxTotalOpenPositions > 0)
+      {
+         if((CountOpenPositions("") + CountPendingOrders("")) >= InpMaxTotalOpenPositions)
+            continue;
+      }
+
+      if(atr <= 0.0)
+         continue;
+
+      // 6. Evaluate 3-Tier Institutional Entry Signal
+      SSignalSetup setup;
+      if(!slot.signalGen.EvaluateBestSetup(slot.config.symbol, slot.mtf, atr, setup))
+         continue;
+
+      // Prevent duplicate execution on the same structural swing or bar
+      if(setup.signalTime == slot.lastTradedSignalTime || slot.lastBarTime == slot.lastTradedBarTime)
+         continue;
+
+      // 6b. Native GBDT ML Setup Quality Filter (per-slot asset setting)
+      double mlProb = 1.0, mlThresh = 0.0;
+      g_mlFilter.SetEnabled(slot.config.useMLFilter);
+      g_mlFilter.SetThresholdOverride(slot.config.mlMinProbability);
+      if(slot.config.useMLFilter && !g_mlFilter.EvaluateSetup(slot.config.symbol, slot.mtf, atr, setup, mlProb, mlThresh))
+         continue;
+
+      // 7. Dynamic Risk Sizing & Resilient Order Execution (Market or FVG/OB Limit Retest)
+      bool isBuy = (setup.direction == SIGNAL_BUY);
+      double limitPrice = 0.0;
+      bool placeLimit = false;
+      if(slot.config.useLimitEntry &&
+         slot.signalGen.SuggestLimitEntryPrice(slot.mtf, slot.config.symbol, isBuy, setup.entryPrice, atr, 1.5, limitPrice))
+      {
+         double riskDist = isBuy ? (limitPrice - setup.stopLoss) : (setup.stopLoss - limitPrice);
+         double minDist  = atr * slot.config.minStopAtrMult;
+         if(riskDist >= minDist)
+            placeLimit = true;
+      }
+
+      double orderEntry = placeLimit ? limitPrice : setup.entryPrice;
+      double lots = g_riskManager.CalculateLotSize(slot.config.symbol, orderEntry, setup.stopLoss, slot.config.riskPercent, isBuy);
+      if(lots <= 0.0)
+         continue;
+
+      bool executed = false;
+      if(placeLimit)
+      {
+         int tfSecs = PeriodSeconds(slot.config.triggerTF);
+         if(tfSecs <= 0) tfSecs = 900;
+         datetime expiry = TimeCurrent() + (datetime)(tfSecs * MathMax(1, slot.config.limitExpiryBars));
+         executed = g_riskManager.ExecuteLimitOrderWithRetry(g_trade, slot.config.symbol, isBuy, lots,
+                                                             orderEntry, setup.stopLoss, setup.takeProfit,
+                                                             expiry, InpTradeComment, InpMaxOrderRetries, InpMaxSlippagePoints);
+      }
+      else
+      {
+         executed = g_riskManager.ExecuteOrderWithRetry(g_trade, slot.config.symbol, isBuy, lots,
+                                                        setup.stopLoss, setup.takeProfit,
+                                                        InpTradeComment, InpMaxOrderRetries, InpMaxSlippagePoints);
+      }
+
+      if(executed)
+      {
+         slot.lastTradedSignalTime = setup.signalTime;
+         slot.lastTradedBarTime    = slot.lastBarTime;
+         slot.PersistLastTradedTimes(InpMagicNumber, InpEnableMultiAsset);
+
+         Print(StringFormat("[IMSF EA EXECUTED] %s %s %s%s #%I64u | Lots=%.2f | Entry=%.5f | SL=%.5f | TP=%.5f | %s%s",
+                            slot.config.symbol,
+                            CUtilities::PeriodToString(slot.config.triggerTF),
+                            (isBuy ? "BUY" : "SELL"),
+                            (placeLimit ? "_LIMIT" : ""),
+                            g_trade.ResultOrder(),
+                            lots,
+                            orderEntry,
+                            setup.stopLoss,
+                            setup.takeProfit,
+                            setup.reason,
+                            (slot.config.useMLFilter ? StringFormat(" | ML=%.3f/%.3f", mlProb, mlThresh) : "")));
+      }
    }
 }
 
@@ -199,7 +504,8 @@ void RenderEAVisuals(CMarketData &triggerData)
 //+------------------------------------------------------------------+
 int OnInit()
 {
-   Print("[IMSF EA v2.0] Initializing InstitutionalSMC Autonomous EA...");
+   Print("[IMSF EA v2.1] Initializing InstitutionalSMC Autonomous EA...");
+   ReleaseAllSlots();
 
    // Disable GDI overhead automatically during non-visual Strategy Tester / Optimization
    bool isTester       = (MQLInfoInteger(MQL_TESTER) != 0);
@@ -207,28 +513,13 @@ int OnInit()
    bool isVisualTester = (MQLInfoInteger(MQL_VISUAL_MODE) != 0);
    g_visualsActive     = InpEnableVisuals && !isOptimization && (!isTester || isVisualTester);
 
-   g_lastBarTime       = 0;
-   g_lastTradedBarTime = 0;
-   g_initialSyncReady  = false;
-   g_alertsPrimed      = false;
-   g_lastSyncRetryMs   = 0;
-   g_syncRetryCount    = 0;
-
-   // Restore persisted daily drawdown state and last traded signal across restarts
-   RestorePersistentState();
+   // Restore persisted daily drawdown baseline across restarts
+   g_riskManager.InitPersistence(InpMagicNumber);
 
    // Configure Trade Executor
    g_trade.SetExpertMagicNumber(InpMagicNumber);
    g_trade.SetDeviationInPoints((ulong)MathMax(1, InpMaxSlippagePoints));
    g_trade.SetTypeFillingBySymbol(_Symbol);
-
-   // Persistent ATR Handle (zero per-tick handle allocation)
-   g_atrHandle = iATR(_Symbol, _Period, InpATRPeriod);
-   if(g_atrHandle == INVALID_HANDLE)
-   {
-      Print("[IMSF EA ERROR] Failed to create ATR indicator handle.");
-      return(INIT_FAILED);
-   }
 
    // Configure Visuals
    g_objectManager.SetChartId(0);
@@ -252,61 +543,153 @@ int OnInit()
    int rollEndHour   = InpUseGmtRollover ? InpRolloverUtcEndHour   : InpRolloverEndHour;
    g_spreadFilter.SetRolloverWindow(rollStartHour, InpRolloverStartMin, rollEndHour, InpRolloverEndMin);
    g_spreadFilter.SetWeekendGuard(InpFlattenBeforeWeekend, InpFridayCloseHour, 23);
+   g_spreadFilter.SetBypassScheduleOnSynthetics(InpBypassFXGuardsOnSynthetics);
 
    g_newsFilter.SetEnabled(InpUseNewsFilter);
+   g_newsFilter.SetBypassOnSynthetics(InpBypassFXGuardsOnSynthetics);
    g_newsFilter.SetPauseWindow(InpNewsPauseMinutes, InpNewsPauseMinutes);
    g_alertManager.ConfigureFromSettings();
 
-   // Configure 3-Tier Signal Generator
-   g_signalGenerator.SetMinRiskReward(InpMinRiskRewardRatio);
-   g_signalGenerator.SetMinConfluenceScore(InpMinConfluenceScore);
-   g_signalGenerator.SetSlAtrBuffer(InpSlAtrBuffer);
-   g_signalGenerator.SetFvgProximityAtr(InpFvgProximityAtr);
-   g_signalGenerator.SetStopAtrBounds(InpMinStopAtrMult, 5.0);
-   g_signalGenerator.SetRequireHTFPOI(InpRequireHTFPOI);
-   g_signalGenerator.SetRequireSetupAlignment(InpRequireSetupHarmony);
-   g_signalGenerator.SetRequireFVGOnly(InpRequireFVGMitigation);
-   g_signalGenerator.SetRequireFVGOrSweep(true);
-   g_signalGenerator.SetRequireSweepOrCHoCH(InpRequireSweepOrCHoCH);
-   g_signalGenerator.SetRequireRejectionCandle(InpRequireCandleConfirm);
-   g_signalGenerator.SetMaxTriggerBodyAtr(InpMaxTriggerBodyAtr);
-
-   g_mlFilter.SetEnabled(InpUseMLFilter);
-   g_mlFilter.SetThresholdOverride(InpMLMinProbability);
-   if(InpUseMLFilter)
-      Print(StringFormat("[IMSF ML] Enabled | Model=%s | Threshold=%.4f",
-                         g_mlFilter.GetActiveModelName(_Symbol),
-                         g_mlFilter.GetEffectiveThreshold(_Symbol)));
-
-   // Configure Multi-Timeframe Engine
-   g_mtfManager.SetTimeframes(InpMacroTimeframe, InpSetupTimeframe, InpTriggerTimeframe);
-   g_mtfManager.SetTriggerSwingParams(InpTriggerSwingLeft, InpTriggerSwingRight, InpTriggerMinSwingBars);
-   g_mtfManager.SetStructurePersistence(InpPersistBiasOnRange);
-   if(!g_mtfManager.Init(_Symbol))
+   // Build Single-Symbol or Multi-Asset Portfolio Worker Slots
+   if(!InpEnableMultiAsset)
    {
-      Print("[IMSF EA ERROR] Failed to initialize TimeframeManager.");
-      return(INIT_FAILED);
+      SPortfolioSlotConfig cfg;
+      BuildGlobalSlotConfig(cfg);
+      if(cfg.triggerTF == PERIOD_CURRENT)
+         cfg.triggerTF = (ENUM_TIMEFRAMES)_Period;
+      cfg.rawToken   = _Symbol;
+      cfg.symbol     = _Symbol;
+      cfg.profileTag = "SingleChart";
+
+      CPortfolioSlot* slot = new CPortfolioSlot();
+      if(!slot.InitSlot(cfg, InpATRPeriod, InpMagicNumber, false))
+      {
+         delete slot;
+         Print("[IMSF EA ERROR] Failed to initialize ATR/MTF slot for ", _Symbol);
+         return(INIT_FAILED);
+      }
+
+      ArrayResize(g_slots, 1);
+      g_slots[0] = slot;
+      g_primaryVisualSlotIdx = 0;
+
+      if(cfg.useMLFilter)
+         Print(StringFormat("[IMSF ML] Enabled | Model=%s | Threshold=%.4f",
+                            g_mlFilter.GetActiveModelName(cfg.symbol),
+                            g_mlFilter.GetEffectiveThreshold(cfg.symbol)));
+   }
+   else
+   {
+      string tokens[];
+      int tokCount = CPortfolioHelper::SplitPortfolioTokens(InpPortfolioSymbols, tokens);
+      if(tokCount <= 0)
+      {
+         Print("[IMSF PORTFOLIO ERROR] InpPortfolioSymbols is empty while InpEnableMultiAsset=true.");
+         return(INIT_FAILED);
+      }
+
+      for(int t = 0; t < tokCount; t++)
+      {
+         string rawSym = "";
+         ENUM_TIMEFRAMES tfOver = PERIOD_CURRENT;
+         CPortfolioHelper::ParsePortfolioEntry(tokens[t], rawSym, tfOver);
+
+         string brokerSym = "";
+         if(!CPortfolioHelper::ResolveBrokerSymbol(rawSym, brokerSym))
+         {
+            Print(StringFormat("[IMSF PORTFOLIO WARN] Symbol '%s' not found on broker; skipping.", rawSym));
+            continue;
+         }
+
+         SPortfolioSlotConfig cfg;
+         BuildGlobalSlotConfig(cfg);
+         cfg.rawToken = tokens[t];
+         cfg.symbol   = brokerSym;
+
+         if(InpUseAssetPresetProfiles)
+         {
+            string key = CPortfolioHelper::CanonicalAssetKey(rawSym);
+            if(key == CPortfolioHelper::TrimWhitespace(rawSym))
+               key = CPortfolioHelper::CanonicalAssetKey(brokerSym);
+            CPortfolioHelper::ApplyVerifiedProfile(key, tfOver, (ENUM_TIMEFRAMES)_Period, cfg);
+         }
+         else if(tfOver != PERIOD_CURRENT)
+         {
+            cfg.triggerTF = tfOver;
+         }
+         if(cfg.triggerTF == PERIOD_CURRENT)
+            cfg.triggerTF = (ENUM_TIMEFRAMES)_Period;
+
+         if(SlotPairExists(cfg.symbol, cfg.triggerTF))
+         {
+            Print(StringFormat("[IMSF PORTFOLIO WARN] Duplicate slot %s %s skipped.",
+                               cfg.symbol, CUtilities::PeriodToString(cfg.triggerTF)));
+            continue;
+         }
+
+         CPortfolioSlot* slot = new CPortfolioSlot();
+         bool slotOk = slot.InitSlot(cfg, InpATRPeriod, InpMagicNumber, true);
+
+         int idx = ArraySize(g_slots);
+         ArrayResize(g_slots, idx + 1);
+         g_slots[idx] = slot;
+
+         if(cfg.symbol == _Symbol && (g_primaryVisualSlotIdx < 0 || cfg.triggerTF == (ENUM_TIMEFRAMES)_Period))
+            g_primaryVisualSlotIdx = idx;
+
+         Print(StringFormat("[IMSF PORTFOLIO] Slot[%d] %s %s (%s/%s/%s) | Profile=%s | ML=%s | Limit=%s | BE=%s | PTP=%s | Ready=%s",
+                            idx,
+                            cfg.symbol,
+                            CUtilities::PeriodToString(cfg.triggerTF),
+                            CUtilities::PeriodToString(cfg.macroTF),
+                            CUtilities::PeriodToString(cfg.setupTF),
+                            CUtilities::PeriodToString(cfg.triggerTF),
+                            cfg.profileTag,
+                            (cfg.useMLFilter ? "ON" : "OFF"),
+                            (cfg.useLimitEntry ? "ON" : "OFF"),
+                            (cfg.enableBreakEven ? "ON" : "OFF"),
+                            (cfg.enablePartialTP ? "ON" : "OFF"),
+                            (slotOk ? (slot.initialSyncReady ? "YES" : "PENDING_SYNC") : "DEFERRED_HISTORY")));
+      }
+
+      if(ArraySize(g_slots) == 0)
+      {
+         Print("[IMSF PORTFOLIO ERROR] No valid broker symbols could be initialized.");
+         return(INIT_FAILED);
+      }
+
+      EventSetTimer(isTester ? 15 : 1);
    }
 
-   g_mtfManager.RequestHistorySync();
-   g_mtfManager.SyncAllTiers(250);
-   CMarketData* triggerData = g_mtfManager.GetTriggerData();
-   g_initialSyncReady = g_mtfManager.IsReady() || (isTester && triggerData != NULL && triggerData.TotalSwings() >= 2);
-
-   if(triggerData != NULL)
-      RenderEAVisuals(*triggerData);
-
-   if(g_initialSyncReady)
+   for(int i = 0; i < ArraySize(g_slots); i++)
    {
-      g_alertManager.EvaluateMTFEvents(_Symbol, g_mtfManager, true);
-      g_alertsPrimed = true;
+      if(g_slots[i].initialSyncReady)
+      {
+         g_alertManager.EvaluateMTFEvents(g_slots[i].config.symbol, g_slots[i].mtf, true);
+         g_slots[i].alertsPrimed = true;
+      }
    }
 
-   Print(StringFormat("[IMSF EA v2.0] Ready (Visuals=%s | Ready=%s | OpenPos=%d). %s",
-                      (g_visualsActive ? "ON" : "HEADLESS"),
-                      (g_initialSyncReady ? "YES" : "PENDING_SYNC"),
-                      CountOpenPositions(),
-                      g_mtfManager.GetConfluenceSummary()));
+   if(g_primaryVisualSlotIdx >= 0)
+      RenderSlotVisuals(g_primaryVisualSlotIdx);
+   else if(InpEnableMultiAsset)
+      RenderSlotVisuals(0);
+
+   if(!InpEnableMultiAsset && ArraySize(g_slots) > 0)
+   {
+      Print(StringFormat("[IMSF EA v2.1] Ready (Visuals=%s | Ready=%s | OpenPos=%d). %s",
+                         (g_visualsActive ? "ON" : "HEADLESS"),
+                         (g_slots[0].initialSyncReady ? "YES" : "PENDING_SYNC"),
+                         CountOpenPositions(_Symbol),
+                         g_slots[0].mtf.GetConfluenceSummary()));
+   }
+   else
+   {
+      Print(StringFormat("[IMSF EA v2.1] Multi-Asset Portfolio Ready (Slots=%d | Visuals=%s | MaxTotalOpen=%d).",
+                         ArraySize(g_slots),
+                         (g_visualsActive ? "ON" : "HEADLESS"),
+                         InpMaxTotalOpenPositions));
+   }
 
    return(INIT_SUCCEEDED);
 }
@@ -316,11 +699,10 @@ int OnInit()
 //+------------------------------------------------------------------+
 void OnDeinit(const int reason)
 {
-   if(g_atrHandle != INVALID_HANDLE)
-   {
-      IndicatorRelease(g_atrHandle);
-      g_atrHandle = INVALID_HANDLE;
-   }
+   if(InpEnableMultiAsset)
+      EventKillTimer();
+
+   ReleaseAllSlots();
 
    if(g_visualsActive)
    {
@@ -329,213 +711,25 @@ void OnDeinit(const int reason)
          g_dashboard.DeleteAllObjects();
    }
 
-   Print("[IMSF EA v2.0] Deinitialized cleanly. Reason: ", reason);
+   Print("[IMSF EA v2.1] Deinitialized cleanly. Reason: ", reason);
 }
 
 //+------------------------------------------------------------------+
-//| Expert tick function                                             |
+//| Expert tick & timer functions                                    |
 //+------------------------------------------------------------------+
 void OnTick()
 {
-   bool isTester = (MQLInfoInteger(MQL_TESTER) != 0);
-   if(!isTester && TerminalInfoInteger(TERMINAL_CONNECTED) == 0)
-      return; // Wait safely during temporary connection drops
+   ProcessPortfolioCycle(false);
+}
 
-   double atr = GetCachedATR();
-
-   // 1. Continuous Tick-Level Position Management (R-Safe Break-Even & Trailing Stop)
-   if(CountOpenPositions() > 0 && atr > 0.0)
-   {
-      if(InpFlattenBeforeWeekend && g_spreadFilter.IsWeekendFlattenWindow())
-      {
-         g_riskManager.CloseAllPositions(_Symbol, InpMagicNumber, g_trade);
-         return;
-      }
-      if(InpEnableBreakEven || InpEnableTrailingStop || InpEnablePartialTP)
-      {
-         g_riskManager.ManageOpenPositions(_Symbol, InpMagicNumber, g_trade, atr,
-                                           InpBreakEvenAtrMult, InpTrailingStopAtrMult,
-                                           InpEnableBreakEven, InpEnableTrailingStop,
-                                           InpBreakEvenTriggerR, InpBreakEvenLockR,
-                                           InpEnablePartialTP, InpPartialTriggerR, InpPartialFraction);
-      }
-   }
-
-   // 2. Bar-Close & Async Catch-Up Synchronization Gate
-   bool isNewBar = CUtilities::IsNewBar(_Symbol, _Period, g_lastBarTime);
-   bool shouldCatchUpSync = false;
-
-   if(!g_initialSyncReady && !isNewBar)
-   {
-      if(isTester)
-      {
-         // In Strategy Tester, avoid wall-clock GetTickCount64() overhead on every tick
-         if(g_mtfManager.GetTriggerData().TotalSwings() >= 2)
-            g_initialSyncReady = true;
-      }
-      else
-      {
-         ulong nowMs = GetTickCount64();
-         if((nowMs - g_lastSyncRetryMs) >= 1000)
-         {
-            if(g_mtfManager.IsReady())
-            {
-               shouldCatchUpSync = true;
-            }
-            else if(g_syncRetryCount < 30)
-            {
-               g_mtfManager.RequestHistorySync();
-               shouldCatchUpSync = true;
-            }
-         }
-      }
-   }
-
-   if(!isNewBar && !shouldCatchUpSync)
-      return;
-
-   if(!isTester)
-      g_lastSyncRetryMs = GetTickCount64();
-   if(!g_initialSyncReady)
-      g_syncRetryCount++;
-
-   // 3. Synchronize 3-Tier MTF Pipeline (250 bars balances full SMC context with tester throughput)
-   g_mtfManager.SyncAllTiers(250);
-   if(g_mtfManager.IsReady() || (isTester && g_mtfManager.GetTriggerData().TotalSwings() >= 2))
-      g_initialSyncReady = true;
-
-   CMarketData* triggerData = g_mtfManager.GetTriggerData();
-   if(triggerData == NULL)
-      return;
-
-   // 4. Update Visuals & Multi-Channel Alerts
-   RenderEAVisuals(*triggerData);
-
-   if(!g_alertsPrimed)
-   {
-      if(g_initialSyncReady)
-      {
-         g_alertManager.EvaluateMTFEvents(_Symbol, g_mtfManager, true);
-         g_alertsPrimed = true;
-      }
-   }
-   else if(isNewBar)
-   {
-      g_alertManager.EvaluateMTFEvents(_Symbol, g_mtfManager, false);
-   }
-
-   // Execute new trade evaluations strictly on confirmed closed bar when MTF is synchronized
-   if(!isNewBar || !g_initialSyncReady)
-      return;
-
-   // 5. Production Hardening Safeguards (Daily Loss Circuit Breaker)
-   if(!g_riskManager.IsTradingPermitted(_Symbol, InpMaxSpreadPips, InpMaxDailyDrawdownPct))
-   {
-      g_riskManager.CloseAllPositions(_Symbol, InpMagicNumber, g_trade);
-      return;
-   }
-
-   // Spread, Rollover & Friday Close Protection
-   if(!g_spreadFilter.IsExecutionSafe(_Symbol, atr, InpMaxSpreadAtrRatio))
-      return;
-
-   // Optional Active Trading Session Filter
-   if(InpUseSessionFilter)
-   {
-      MqlDateTime dtNow;
-      TimeToStruct(InpUseGmtRollover ? TimeGMT() : TimeCurrent(), dtNow);
-      bool inSession = (InpSessionStartHour < InpSessionEndHour)
-                       ? (dtNow.hour >= InpSessionStartHour && dtNow.hour < InpSessionEndHour)
-                       : (dtNow.hour >= InpSessionStartHour || dtNow.hour < InpSessionEndHour);
-      if(!inSession)
-         return;
-   }
-
-   // Economic Calendar Blackout Guard
-   if(g_newsFilter.IsNewsBlackoutActive(_Symbol))
-      return;
-
-   // Terminal & EA Trading Permission Check
-   if(TerminalInfoInteger(TERMINAL_TRADE_ALLOWED) == 0 || MQLInfoInteger(MQL_TRADE_ALLOWED) == 0)
-      return;
-
-   // Position & Pending Order Cap Check
-   if((CountOpenPositions() + CountPendingOrders()) >= InpMaxOpenPositions)
-      return;
-
-   if(atr <= 0.0)
-      return;
-
-   // 6. Evaluate 3-Tier Institutional Entry Signal
-   SSignalSetup setup;
-   if(!g_signalGenerator.EvaluateBestSetup(_Symbol, g_mtfManager, atr, setup))
-      return;
-
-   // Prevent duplicate execution on the same structural swing or bar
-   if(setup.signalTime == g_lastTradedSignalTime || g_lastBarTime == g_lastTradedBarTime)
-      return;
-
-   // 6b. Native GBDT ML Setup Quality Filter (optional gate)
-   double mlProb = 1.0, mlThresh = 0.0;
-   if(InpUseMLFilter && !g_mlFilter.EvaluateSetup(_Symbol, g_mtfManager, atr, setup, mlProb, mlThresh))
-      return;
-
-   // 7. Dynamic Risk Sizing & Resilient Order Execution (Market or FVG/OB Limit Retest)
-   bool isBuy = (setup.direction == SIGNAL_BUY);
-   double limitPrice = 0.0;
-   bool placeLimit = false;
-   if(InpUseLimitEntry &&
-      g_signalGenerator.SuggestLimitEntryPrice(g_mtfManager, _Symbol, isBuy, setup.entryPrice, atr, 1.5, limitPrice))
-   {
-      double riskDist = isBuy ? (limitPrice - setup.stopLoss) : (setup.stopLoss - limitPrice);
-      double minDist  = atr * InpMinStopAtrMult;
-      if(riskDist >= minDist)
-         placeLimit = true;
-   }
-
-   double orderEntry = placeLimit ? limitPrice : setup.entryPrice;
-   double lots = g_riskManager.CalculateLotSize(_Symbol, orderEntry, setup.stopLoss, InpRiskPercent, isBuy);
-   if(lots <= 0.0)
-      return;
-
-   bool executed = false;
-   if(placeLimit)
-   {
-      int tfSecs = PeriodSeconds(_Period);
-      if(tfSecs <= 0) tfSecs = 900;
-      datetime expiry = TimeCurrent() + (datetime)(tfSecs * MathMax(1, InpLimitExpiryBars));
-      executed = g_riskManager.ExecuteLimitOrderWithRetry(g_trade, _Symbol, isBuy, lots,
-                                                          orderEntry, setup.stopLoss, setup.takeProfit,
-                                                          expiry, InpTradeComment, InpMaxOrderRetries, InpMaxSlippagePoints);
-   }
-   else
-   {
-      executed = g_riskManager.ExecuteOrderWithRetry(g_trade, _Symbol, isBuy, lots,
-                                                     setup.stopLoss, setup.takeProfit,
-                                                     InpTradeComment, InpMaxOrderRetries, InpMaxSlippagePoints);
-   }
-
-   if(executed)
-   {
-      g_lastTradedSignalTime = setup.signalTime;
-      g_lastTradedBarTime    = g_lastBarTime;
-      PersistLastTradedTimes();
-
-      Print(StringFormat("[IMSF EA EXECUTED] %s%s #%I64u | Lots=%.2f | Entry=%.5f | SL=%.5f | TP=%.5f | %s%s",
-                         (isBuy ? "BUY" : "SELL"),
-                         (placeLimit ? "_LIMIT" : ""),
-                         g_trade.ResultOrder(),
-                         lots,
-                         orderEntry,
-                         setup.stopLoss,
-                         setup.takeProfit,
-                         setup.reason,
-                         (InpUseMLFilter ? StringFormat(" | ML=%.3f/%.3f", mlProb, mlThresh) : "")));
-   }
+void OnTimer()
+{
+   if(InpEnableMultiAsset)
+      ProcessPortfolioCycle(true);
 }
 
 //+------------------------------------------------------------------+
-//| Chart event function (Interactive Dashboard clicks)             |
+//| Chart event function (Interactive Dashboard clicks)              |
 //+------------------------------------------------------------------+
 void OnChartEvent(const int id,
                   const long &lparam,

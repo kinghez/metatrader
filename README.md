@@ -48,6 +48,7 @@ metatrader/
 │   │   ├── FVGEngine.mqh
 │   │   ├── LiquidityEngine.mqh
 │   │   ├── TimeframeManager.mqh
+│   │   ├── PortfolioEngine.mqh  # Single-chart multi-asset engine
 │   │   ├── RiskManager.mqh
 │   │   ├── NewsFilter.mqh
 │   │   ├── SpreadFilter.mqh
@@ -74,6 +75,13 @@ Strategy Tester and OOS evaluations show that Gold (`XAUUSD`) and FX pairs respo
 
 | Preset File | Target Chart | Key Behavior | Verified Result |
 | :--- | :--- | :--- | :--- |
+| `Portfolio_Deriv_Full_8Asset.set` | **Any 1 Chart** | Single-chart 8-asset FX + Metals + Indices + 24/7 Synthetics (`Portfolio_MultiAsset_Verified` + `Volatility 50 (1s) Index` + `DEX 900 DOWN Index`, `0.5%` risk, `MaxTotalOpen=4`) | `25–26` OOS: `PF=1.60`, `Sharpe=4.73`, `RF=7.18`, `EqDD=3.50%`, `+$2,875.84` (`235`t); `30M`: `PF=1.56`, `EqDD=3.50%`, `+$3,584.08` (`306`t); `42M`: `PF=1.58`, `RF=9.22`, `EqDD=5.17%`, `+$5,685.58` (`426`t) |
+| `Portfolio_MultiAsset_Verified.set` | **Any 1 Chart** | Single-chart multi-asset engine (`XAUUSD`, `GBPUSD`, `US Tech 100`, `GBPNZD`, `EURGBP`, `USDCHF`, `0.5%` risk, `MaxTotalOpen=4`) | `25–26` OOS: `PF=1.61`, `Sharpe=5.08`, `EqDD=4.20%`, `+$2,083.85` (`151`t); `30M`: `PF=1.47`, `EqDD=4.35%` (`193`t); `6Y`: `PF=1.56`, `RF=8.85`, `EqDD=4.48%`, `+$6,189.89` (`410`t) |
+| `DEX900DOWN_H1_SynSwing.set` | `DEX 900 DOWN Index` `H1` | `D1/H4/H1`, `24/7 Synthetic Bypass=true`, `FvgProx=0.25`, `MinStop=1.5`, `Body=0`, `PartialTP+BE` | `4Y` (`23.06–26.12`): `PF=2.45`, `Sharpe=7.13`, `RF=6.61`, `EqDD=3.33%`, `+$2,328.78` (`70`t); `25–26` OOS `PF=3.45`, `EqDD=2.67%`; `6M` `M4`: `PF=6.24` (`+$558.65`) |
+| `V50_1s_H1_SynSwing.set` | `Volatility 50 (1s) Index` `H1` | `D1/H4/H1`, `24/7 Synthetic Bypass=true`, `PersistBiasOnRange=true`, `FvgProx=0.25`, `MinStop=1.5`, `Body=0`, `PartialTP+BE` | `6Y` (`21.01–26.12`): `PF=1.42`, `Sharpe=2.83`, `EqDD=6.93%`, `+$2,050.70` (`148`t); `5Y` `PF=1.64`; `19M` OOS `PF=2.84`; `25–26` `PF=1.21`; `3M` `M4`: `PF=1.49` |
+| `GBPNZD_D1H4H1_SessionSwing.set` | `GBPNZD` `H1` | `D1/H4/H1`, `Session 07..17`, `FvgProx=0.25`, `MinStop=1.5`, `Body<=1.2`, `PartialTP+BE` | `6Y PF=3.25`, `Sharpe=12.01`, `EqDD=1.94%`, `+$1,078.00`; `5Y PF=3.11`; `25–26` OOS `PF=4.30` |
+| `EURGBP_D1H4H1_SessionSwing.set` | `EURGBP` `H1` | `D1/H4/H1`, `Session 07..17`, `PersistBiasOnRange=true`, `FvgProx=0.25`, `MinStop=1.5`, `Body<=1.2`, `PartialTP+BE` | `6Y PF=1.56`, `Sharpe=3.58`, `EqDD=5.63%`, `+$1,075.78`; `5Y PF=1.42`; `25–26` OOS `PF=2.59`, `EqDD=2.74%` |
+| `USDCHF_D1H4H1_NoBE.set` | `USDCHF` `H1` | `D1/H4/H1`, `24/5`, `FvgProx=0.25`, `MinStop=1.5`, `Body<=1.2`, `NoBE/NoPTP` (Full `2.0R`) | `5Y PF=1.58`, `Sharpe=3.73`, `EqDD=6.16%`, `+$1,164.09`; `19M PF=1.62`; `25–26` OOS `PF=1.46`; `6Y PF=1.33` |
 | `XAUUSD_M15_ML_NoBE.set` | `XAUUSD` `M15` | `H4/H1/M15`, `RequireHTFPOI=true`, `LimitEntry=true`, `Body=0`, `NoBE/NoPTP`, `UseMLFilter=true` | OOS `PF=2.60`, `Sharpe=6.52`, `EqDD=3.46%`, `+$1,219.32` (`2025.10–2026.12`; 30M OOS `PF=1.71`, `+$1,550.98`) |
 | `GBPUSD_D1H4H1_SessionSwing.set` | `GBPUSD` `H1` | `D1/H4/H1`, `Session 07..17`, `PersistBiasOnRange=true`, `FvgProx=0.25`, `MinStop=1.5`, `Body<=1.2`, `PartialTP+BE` | 5Y `PF=1.82`, `EqDD=6.14%`, `+$1,200.98`; `25–26` OOS `PF=1.56`, `EqDD=4.12%` |
 | `US100_M15_SessionLimit.set` | `US Tech 100` `M15` | `H4/H1/M15`, `Session 07..20`, `LimitEntry=true`, `Body=0`, `NoBE/NoPTP`, `ML=false` | `25–26` `PF=1.40`, `Sharpe=6.00`, `EqDD=7.59%`, `+$1,436.59` (`6Y PF=1.30`, `EqDD=7.53%`) |
@@ -82,15 +90,15 @@ Strategy Tester and OOS evaluations show that Gold (`XAUUSD`) and FX pairs respo
 | `EURUSD_M15_LimitIntraday.set` | `EURUSD` `M15` | `H4/H1/M15`, `LimitEntry=true`, `MinStop=1.5`, `Body<=1.2`, `PartialTP+BE` | OOS `PF=1.07`, `EqDD=5.89%`, `+$134.22`; `Model=4` Real Ticks `PF=1.10`, `EqDD=2.23%` |
 
 ### Live Demo Forward Validation (`0.5%` Risk Checklist)
-* Load `XAUUSD_M15_ML_NoBE.set` (`XAUUSD M15`), `GBPUSD_D1H4H1_SessionSwing.set` (`GBPUSD H1`), `US100_M15_SessionLimit.set` (`US Tech 100 M15`), and `EURUSD_D1H4H1_Swing.set` (`EURUSD H1`) onto `Deriv-Demo` charts with **`InpRiskPercent = 0.5`**.
-* Keep `InpUseNewsFilter = true`, `InpUseGmtRollover = true`, and `InpFlattenBeforeWeekend = true` enabled; review `MQL5/Logs` and `Experts` tabs weekly for zero order errors or missed safeguards across 2–4 weeks before live deployment.
+* **Recommended (Single Chart):** Attach `InstitutionalSMC_EA` to **any single chart** (e.g., `XAUUSD M15` or `EURUSD H1`) and load `Portfolio_Deriv_Full_8Asset.set` (8-asset 24/7 FX + Metals + Indices + Synthetics) or `Portfolio_MultiAsset_Verified.set` (6-asset FX + Metals + Indices core) at `InpRiskPercent = 0.5`. *(Or load the individual `.set` files onto separate `M15`/`H1` charts at `0.5%` risk.)*
+* Keep `InpUseNewsFilter = true`, `InpUseGmtRollover = true`, `InpFlattenBeforeWeekend = true`, and `InpBypassFXGuardsOnSynthetics = true` enabled, ensure top toolbar **`Algo Trading`** is **ON** (blue hat icon on chart), and review `MQL5/Logs` and `Experts` tabs weekly across 2–4 weeks before live deployment.
 
 ---
 
 ## 🧪 Verification & ML Export
 
 * **Compile + Python Suite:** `.\Tests\verify_all.ps1 -CompileOnly`
-* **Full Isolated Suite (Compiles 17 targets, executes all 13 MQL5 test scripts, runs `pytest`):** `.\Tests\verify_all.ps1 -RunnerDir "<portable_mt5_runner>"`
+* **Full Isolated Suite (Compiles 18 targets, executes all 14 MQL5 test scripts, runs `pytest`):** `.\Tests\verify_all.ps1 -RunnerDir "<portable_mt5_runner>"`
 * **Python Research Tests:** `./Python/.venv/bin/python -m pytest -v`
 * **Regenerate MQL5 ML Trees:** `./Python/.venv/bin/python -m Python.models.export_mql5`
 
@@ -114,6 +122,9 @@ Development is tracked through structured phases in [development_plan.md](develo
 * **Phase 11:** Multi-Channel Alert Subsystem (`v1.2.0`)
 * **Phase 12:** Flagship Autonomous EA (`v2.0.0`)
 * **Phase 13:** Python Integration & ML Trade Filter (`v3.0.0`)
+* **Phase 14:** Single-Chart Multi-Asset Engine & `M15`/`H1` Gate Tuning (`v3.1.0`)
+* **Phase 15:** Multi-Currency Expansion across Untested Deriv FX Pairs (`v3.2.0`)
+* **Phase 16:** 24/7 Deriv Synthetic Indices Support & Screening (`v3.3.0`, code & Tester verified; Demo forward pending)
 
 ---
 

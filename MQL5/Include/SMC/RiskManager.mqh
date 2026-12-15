@@ -685,11 +685,12 @@ public:
    {
       for(int i = PositionsTotal() - 1; i >= 0; i--)
       {
-         if(PositionGetSymbol(i) == symbol && PositionGetInteger(POSITION_MAGIC) == (long)magicNumber)
+         string posSym = PositionGetSymbol(i);
+         if((symbol == "" || posSym == symbol) && PositionGetInteger(POSITION_MAGIC) == (long)magicNumber)
          {
             ulong ticket = PositionGetInteger(POSITION_TICKET);
             trade.PositionClose(ticket);
-            Print(StringFormat("[CIRCUIT BREAKER] Emergency close for ticket #%I64u", ticket));
+            Print(StringFormat("[CIRCUIT BREAKER] Emergency close %s ticket #%I64u", posSym, ticket));
          }
       }
    }

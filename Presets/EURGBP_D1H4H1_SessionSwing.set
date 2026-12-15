@@ -1,0 +1,34 @@
+; InstitutionalSMC_EA Preset: EURGBP H1 Session Swing (D1/H4/H1 + 07:00-17:00 + BOS Range Persistence + Partial TP + Delayed BE)
+; Verified 6-Year (2021.01.01-2026.12.04, Model=1): PF 1.56, Sharpe 3.58, RF 1.86, EqDD 5.63%, +$1,075.78 (70 trades, 65.71% WR)
+; Verified 5-Year (2021.01.01-2025.12.31, Model=1): PF 1.42, EqDD 5.63%, +$711.33 (60 trades) | 25-26 OOS: PF 2.59, EqDD 2.74%, +$558.81 (21 trades, 76.19% WR)
+; Attach InstitutionalSMC_EA to EURGBP H1 chart.
+InpMacroTimeframe=16408
+InpSetupTimeframe=16388
+InpTriggerTimeframe=0
+InpTriggerSwingLeft=5
+InpTriggerSwingRight=5
+InpTriggerMinSwingBars=8
+InpPersistBiasOnRange=true
+InpRequireHTFPOI=true
+InpRequireSetupHarmony=true
+InpRequireFVGMitigation=true
+InpRequireSweepOrCHoCH=false
+InpRequireCandleConfirm=true
+InpFvgProximityAtr=0.25
+InpMinStopAtrMult=1.5
+InpMaxTriggerBodyAtr=1.2
+InpUseLimitEntry=false
+InpUseMLFilter=false
+InpMLMinProbability=0.0
+InpUseSessionFilter=true
+InpSessionStartHour=7
+InpSessionEndHour=17
+InpEnableBreakEven=true
+InpBreakEvenTriggerR=1.5
+InpBreakEvenLockR=0.15
+InpEnablePartialTP=true
+InpPartialTriggerR=1.1
+InpPartialFraction=0.50
+InpEnableTrailingStop=false
+InpRiskPercent=1.0
+InpMinRiskRewardRatio=2.0

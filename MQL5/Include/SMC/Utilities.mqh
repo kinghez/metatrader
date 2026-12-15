@@ -310,6 +310,35 @@ public:
          default:         return EnumToString(tf);
       }
    }
+
+   //+------------------------------------------------------------------+
+   //| Detects 24/7 synthetic index symbols (Deriv Volatility/DEX/Jump) |
+   //+------------------------------------------------------------------+
+   static bool IsSynthetic24x7Symbol(const string symbol)
+   {
+      string u = symbol;
+      StringTrimLeft(u);
+      StringTrimRight(u);
+      StringToUpper(u);
+      if(u == "")
+         return false;
+
+      // Trailing-space prefixes prevent false positives on words like "INDEX" containing "DEX"
+      if(StringFind(u, "VOLATILITY") >= 0 ||
+         StringFind(u, "DEX ") == 0 || StringFind(u, " DEX ") >= 0 ||
+         StringFind(u, "JUMP ") == 0 || StringFind(u, " JUMP ") >= 0 ||
+         StringFind(u, "STEP ") == 0 || StringFind(u, " STEP ") >= 0 ||
+         StringFind(u, "RANGE BREAK") >= 0 ||
+         StringFind(u, "DRIFT SWITCH") >= 0 ||
+         StringFind(u, "BOOM ") == 0 || StringFind(u, " BOOM ") >= 0 ||
+         StringFind(u, "CRASH ") == 0 || StringFind(u, " CRASH ") >= 0 ||
+         StringFind(u, "R_") == 0 || StringFind(u, "1HZ") == 0)
+      {
+         return true;
+      }
+
+      return false;
+   }
 };
 
 #endif // __IMSF_UTILITIES_MQH__

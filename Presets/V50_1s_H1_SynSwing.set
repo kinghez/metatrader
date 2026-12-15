@@ -1,0 +1,33 @@
+; InstitutionalSMC_EA Preset: Volatility 50 (1s) Index H1 Synthetic Swing (D1/H4/H1 + 24/7 Bypass + BOS + Partial TP + Delayed BE)
+; Verified 6-Year (2021.01.01-2026.12.04, Model=1): PF 1.42, Sharpe 2.83, RF 2.41, EqDD 6.93%, +$2,050.70 (148 trades, 67.57% WR)
+; Verified 5Y (2021-2025): PF 1.64, +$2,233.96 | 19M OOS: PF 2.84 | 25-26 OOS: PF 1.21 | 3M Model=4 Real Ticks: PF 1.49, EqDD 1.40%
+; Attach InstitutionalSMC_EA to Volatility 50 (1s) Index H1 chart (recommended Demo risk: 0.25-0.5%).
+InpMacroTimeframe=16408
+InpSetupTimeframe=16388
+InpTriggerTimeframe=0
+InpTriggerSwingLeft=5
+InpTriggerSwingRight=5
+InpTriggerMinSwingBars=8
+InpPersistBiasOnRange=true
+InpRequireHTFPOI=true
+InpRequireSetupHarmony=true
+InpRequireFVGMitigation=true
+InpRequireSweepOrCHoCH=false
+InpRequireCandleConfirm=true
+InpFvgProximityAtr=0.25
+InpMinStopAtrMult=1.5
+InpMaxTriggerBodyAtr=0.0
+InpUseLimitEntry=false
+InpUseMLFilter=false
+InpMLMinProbability=0.0
+InpBypassFXGuardsOnSynthetics=true
+InpUseSessionFilter=false
+InpEnableBreakEven=true
+InpBreakEvenTriggerR=1.5
+InpBreakEvenLockR=0.15
+InpEnablePartialTP=true
+InpPartialTriggerR=1.1
+InpPartialFraction=0.50
+InpEnableTrailingStop=false
+InpRiskPercent=0.5
+InpMinRiskRewardRatio=2.0

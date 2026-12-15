@@ -22,6 +22,7 @@ private:
    int                  m_pauseBeforeMinutes;
    int                  m_pauseAfterMinutes;
    bool                 m_highImpactOnly;
+   bool                 m_bypassOnSynthetics;
 
    void ResolveCurrencies(const string symbol, string &outBase, string &outQuote) const
    {
@@ -31,6 +32,13 @@ private:
 public:
    static void ResolveSymbolCurrencies(const string symbol, string &outBase, string &outQuote)
    {
+      if(CUtilities::IsSynthetic24x7Symbol(symbol))
+      {
+         outBase  = "";
+         outQuote = "";
+         return;
+      }
+
       outBase  = SymbolInfoString(symbol, SYMBOL_CURRENCY_BASE);
       outQuote = SymbolInfoString(symbol, SYMBOL_CURRENCY_PROFIT);
 
@@ -92,7 +100,8 @@ public:
       m_enabled(true),
       m_pauseBeforeMinutes(30),
       m_pauseAfterMinutes(30),
-      m_highImpactOnly(true)
+      m_highImpactOnly(true),
+      m_bypassOnSynthetics(true)
    {
    }
 
@@ -104,7 +113,8 @@ public:
       m_enabled(enabled),
       m_pauseBeforeMinutes(beforeMins),
       m_pauseAfterMinutes(afterMins),
-      m_highImpactOnly(highImpactOnly)
+      m_highImpactOnly(highImpactOnly),
+      m_bypassOnSynthetics(true)
    {
    }
 
@@ -114,6 +124,8 @@ public:
 
    void SetEnabled(const bool enabled)             { m_enabled = enabled; }
    bool IsEnabled() const                          { return m_enabled; }
+   void SetBypassOnSynthetics(const bool bypass)   { m_bypassOnSynthetics = bypass; }
+   bool IsBypassOnSynthetics() const               { return m_bypassOnSynthetics; }
    void SetPauseWindow(const int before, const int after)
    {
       m_pauseBeforeMinutes = before;
@@ -124,6 +136,8 @@ public:
    bool IsNewsBlackoutActive(const string symbol)
    {
       if(!m_enabled)
+         return false;
+      if(m_bypassOnSynthetics && CUtilities::IsSynthetic24x7Symbol(symbol))
          return false;
 
       datetime now = TimeCurrent();
@@ -170,6 +184,9 @@ public:
    // Diagnostic: Queries if any major event is coming up in next lookahead window
    bool GetUpcomingMajorEvent(const string symbol, string &outEventName, datetime &outEventTime)
    {
+      if(m_bypassOnSynthetics && CUtilities::IsSynthetic24x7Symbol(symbol))
+         return false;
+
       datetime now = TimeCurrent();
       datetime toTime = now + (m_pauseBeforeMinutes * 60);
 

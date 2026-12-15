@@ -1,0 +1,15 @@
+; InstitutionalSMC_EA Preset: Deriv Full 8-Asset 24/7 Portfolio (FX + Gold + US100 + 24/7 Synthetics at 0.5% Risk)
+; Attach ONE EA instance to ANY chart (e.g. EURUSD H1 or Volatility 50 (1s) Index H1) on Deriv-Demo.
+; Keeps FX rollover/weekend/news guards active on FX/CFD slots while bypassing them on 24/7 synthetic slots.
+InpEnableMultiAsset=true
+InpPortfolioSymbols=XAUUSD,GBPUSD,US Tech 100,GBPNZD,EURGBP,USDCHF,Volatility 50 (1s) Index,DEX 900 DOWN Index
+InpUseAssetPresetProfiles=true
+InpMaxTotalOpenPositions=4
+InpMaxOpenPositions=1
+InpRiskPercent=0.5
+InpMinRiskRewardRatio=2.0
+InpUseNewsFilter=true
+InpUseGmtRollover=true
+InpFlattenBeforeWeekend=true
+InpBypassFXGuardsOnSynthetics=true
+InpMaxDailyDrawdownPct=3.0
